@@ -75,24 +75,42 @@ class SettingsActivity : Activity() {
             }
             "Player" -> {
                 section("Screen and controls")
-                choice("Default orientation", "orientation", arrayOf("auto","landscape","portrait"), "auto", arrayOf("Automatic","Landscape","Portrait"))
-                flag("Immersive fullscreen", "Hide the system bars during playback.", "fullscreen")
-                flag("Brightness gesture", "Swipe vertically on the left side.", "brightness")
-                flag("Volume gesture", "Swipe vertically on the right side.", "volume")
-                flag("Seek gesture", "Swipe horizontally to seek.", "seek")
-                flag("Double-tap actions", "Seek on the sides; play or pause in the center.", "doubleTap")
-                flag("Hold for 2× speed", "Temporarily speed up playing video.", "holdSpeed")
-                flag("Pinch to zoom", "Change between fit and zoom.", "pinch")
-                choice("Seek button interval", "seekSeconds", arrayOf("5","10","15","30","60"), "10", arrayOf("5 seconds","10 seconds","15 seconds","30 seconds","60 seconds"))
+                item("Screen", "Orientation and fullscreen") { show("Screen") }
+                item("Controls", "Gestures and auto-hide interface") { show("Controls") }
+                item("Navigation", "Seek interval") { show("Navigation") }
                 section("Playback")
-                flag("Resume playback", "Continue from the stored position.", "resume")
-                flag("Resume only first video", "Start subsequent queue entries from the beginning.", "resumeFirst", false)
-                flag("Return to library when finished", "Return after the last video ends.", "backToList", false)
-                val speeds = arrayOf(.25f,.5f,.75f,1f,1.25f,1.5f,1.75f,2f,2.5f,3f)
-                val speed = playback.getFloat("defaultSpeed", 1f)
-                item("Default playback speed", "${speed}×") {
-                    AlertDialog.Builder(this).setTitle("Playback speed").setSingleChoiceItems(speeds.map { "${it}×" }.toTypedArray(),speeds.indexOfFirst { it == speed }) { d,i -> playback.edit().putFloat("defaultSpeed",speeds[i]).apply(); d.dismiss(); show(page) }.setNegativeButton("Cancel",null).show()
+                choice("Resume", "resumeMode", arrayOf("yes","no","ask"), if(prefs.getBoolean("resume",true)) "yes" else "no", arrayOf("Yes","No","Ask at Startup"))
+                flag("Resume only first video","Following queue files start at beginning","resumeFirst",false)
+                flag("Return to library when finished","Return after last video ends","backToList",false)
+                val speed = playback.getFloat("defaultSpeed",1f).coerceIn(.25f,4f)
+                item("Default playback speed", "${speed}×") { speedEditor(speed) }
+            }
+            "Screen" -> {
+                section("Display")
+                choice("Default orientation","orientation",arrayOf("auto","landscape","portrait"),"auto",arrayOf("Automatic","Landscape","Portrait"))
+                flag("Immersive fullscreen","Hide system bars during playback","fullscreen")
+            }
+            "Controls" -> {
+                section("Gestures")
+                flag("Brightness gesture","Swipe left side","brightness")
+                flag("Volume gesture","Swipe right side","volume")
+                flag("Seek gesture","Swipe horizontally","seek")
+                flag("Double-tap actions","Seek sides, play or pause center","doubleTap")
+                flag("Long press fast forward","Temporarily accelerate playback","holdSpeed")
+                val hold = prefs.getFloat("holdSpeedValue",2f).coerceIn(.25f,4f)
+                item("Long press playback speed","${hold}×") { speedEditor(hold,true) }
+                flag("Pinch to zoom","Toggle fit and zoom","pinch")
+                val timeout = prefs.getLong("controlsTimeoutMs",5000L).coerceIn(0L,60000L)
+                item("Auto hide interface",if(timeout==0L) "Never" else "${timeout/1000.0} seconds") {
+                    val input=EditText(this).apply { inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL; setText((timeout/1000.0).toString()) }
+                    AlertDialog.Builder(this).setTitle("Auto hide (seconds, 0–60)").setView(input).setPositiveButton("Save") { _,_ ->
+                        val n=input.text.toString().toDoubleOrNull(); if(n!=null && n in 0.0..60.0) prefs.edit().putLong("controlsTimeoutMs",(n*1000).toLong()).apply() else Toast.makeText(this,"Invalid delay",Toast.LENGTH_SHORT).show(); show(page)
+                    }.setNegativeButton("Cancel",null).show()
                 }
+            }
+            "Navigation" -> {
+                section("Seeking")
+                choice("Seek button interval","seekSeconds",arrayOf("5","10","15","30","60"),"10",arrayOf("5 seconds","10 seconds","15 seconds","30 seconds","60 seconds"))
             }
             "Decoder" -> {
                 section("Media3 / Android MediaCodec")
@@ -129,7 +147,7 @@ class SettingsActivity : Activity() {
                     }.setNegativeButton("Cancel",null).show()
                 }
                 item("Reset settings", "Restore library and playback preferences without deleting videos or favorites.") {
-                    AlertDialog.Builder(this).setTitle("Reset settings?").setPositiveButton("Reset") { _,_ -> prefs.edit().clear().apply(); playback.edit().remove("defaultSpeed").remove("subtitleSize").remove("subtitleColor").remove("subtitleBottom").apply(); show(page) }.setNegativeButton("Cancel",null).show()
+                    AlertDialog.Builder(this).setTitle("Reset settings?").setPositiveButton("Reset") { _,_ -> val keep=prefs.getStringSet("favorites",emptySet())?.toSet() ?: emptySet(); prefs.edit().clear().putStringSet("favorites",keep).apply(); playback.edit().remove("defaultSpeed").remove("subtitleSize").remove("subtitleColor").remove("subtitleBottom").apply(); show(page) }.setNegativeButton("Cancel",null).show()
                 }
                 item("Privacy", "No internet permission, ads, accounts or analytics.") { show("About") }
             }
@@ -140,7 +158,24 @@ class SettingsActivity : Activity() {
             }
         }
     }
-    private fun goBack() { if (page == "Settings") finish() else show("Settings") }
+    private fun speedEditor(current: Float, longPress: Boolean = false) {
+        val bar=SeekBar(this).apply { max=375; progress=(current*100).toInt().coerceIn(25,400)-25 }
+        val label=text("${current}×",16)
+        val box=column().apply { setPadding(dp(20),dp(12),dp(20),dp(12)); addView(label); addView(bar) }
+        bar.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b:SeekBar, n:Int, fromUser:Boolean) { label.text="${(n+25)/100f}×" }
+            override fun onStartTrackingTouch(b:SeekBar) {}
+            override fun onStopTrackingTouch(b:SeekBar) {}
+        })
+        AlertDialog.Builder(this).setTitle("Playback speed • 25–400%").setView(box)
+            .setPositiveButton("Save") { _,_ ->
+                val v=(bar.progress+25)/100f
+                if(longPress) prefs.edit().putFloat("holdSpeedValue",v).apply()
+                else playback.edit().putFloat("defaultSpeed",v).apply()
+                show(page)
+            }.setNegativeButton("Cancel",null).show()
+    }
+    private fun goBack() { when(page) { "Settings" -> finish(); "Controls","Screen","Navigation" -> show("Player"); else -> show("Settings") } }
     override fun onBackPressed() { goBack() }
     override fun onSaveInstanceState(outState: Bundle) { outState.putString("page",page); super.onSaveInstanceState(outState) }
 }
