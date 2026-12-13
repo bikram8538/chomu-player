@@ -62,8 +62,10 @@ class PlayerActivity : Activity() {
     private var names = arrayListOf<String>()
     private var index = 0
     private var resumeAt = 0L
+    private var pendingResume = -1L
     private var shouldPlay = true
     private var speed = 1f
+    private val hideDelay get() = config.getLong("controlsTimeoutMs",5000L).coerceIn(0L,60000L)
     private val config by lazy { options() }
     private val skipMs get() = (config.getString("seekSeconds", "10")?.toLongOrNull() ?: 10L) * 1000L
     private var repeat = false
@@ -82,8 +84,8 @@ class PlayerActivity : Activity() {
     private val holdSpeed = Runnable {
         if (!locked && !isInPictureInPictureMode && player?.isPlaying == true) {
             speedBoost = true
-            player?.setPlaybackSpeed(2f)
-            message("2× speed")
+            player?.setPlaybackSpeed(config.getFloat("holdSpeedValue",2f).coerceIn(.25f,4f))
+            message("Fast speed")
         }
     }
     private var locked = false
@@ -114,9 +116,11 @@ class PlayerActivity : Activity() {
         inputQueue.forEachIndexed { i, uri -> if (Uri.parse(uri).scheme == "content") { queue.add(uri); names.add(inputNames.getOrNull(i) ?: "Video") } }
         if (!queue.contains(input.toString())) { queue = arrayListOf(input.toString()); names = arrayListOf(intent.getStringExtra("title") ?: "Video") }
         index = (state?.getInt("index") ?: queue.indexOf(input.toString())).coerceIn(0, queue.lastIndex)
-        resumeAt = state?.getLong("position") ?: if (config.getBoolean("resume",true)) prefs.getLong(positionKey(),0L) else 0L
+        resumeAt = state?.getLong("position") ?: 0L
+        pendingResume = state?.getLong("pendingResume") ?: -1L
+        if (state == null) chooseResumeStart(true)
         shouldPlay = state?.getBoolean("playing") ?: true
-        speed = state?.getFloat("speed") ?: prefs.getFloat("defaultSpeed", 1f)
+        speed = (state?.getFloat("speed") ?: prefs.getFloat("defaultSpeed",1f)).coerceIn(.25f,4f)
         shuffle = state?.getBoolean("shuffle") ?: false
         repeat = state?.getBoolean("repeat") ?: false
         sleepDeadline = state?.getLong("sleep") ?: 0L
@@ -132,6 +136,26 @@ class PlayerActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = when(config.getString("orientation","auto")) { "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT; else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         makeUi(); applySubtitleStyle(); immersive()
+    }
+    private fun chooseResumeStart(first: Boolean) {
+        val mode = config.getString("resumeMode", if (config.getBoolean("resume",true)) "yes" else "no")
+        val saved = if (!first && config.getBoolean("resumeFirst",false)) 0L else prefs.getLong(positionKey(),0L).coerceAtLeast(0L)
+        pendingResume = if (mode == "ask" && saved > 0L) saved else -1L
+        resumeAt = if (mode == "no") 0L else saved
+    }
+    private fun showResume() {
+        if (pendingResume < 0L || isFinishing) return
+        val saved = pendingResume
+        AlertDialog.Builder(this).setTitle("Resume playback?")
+            .setMessage("Continue from " + duration(saved) + "?")
+            .setPositiveButton("Yes") { _,_ -> finishResume(saved) }
+            .setNegativeButton("No") { _,_ -> finishResume(0L) }
+            .setNeutralButton("Cancel") { _,_ -> finish() }
+            .setOnCancelListener { finish() }.show()
+    }
+    private fun finishResume(position: Long) {
+        pendingResume = -1L; resumeAt = position
+        player?.seekTo(position); player?.playWhenReady = shouldPlay
     }
     private fun button(label: String, action: () -> Unit) = glassButton(label) { action(); armHide() }.apply { textSize = 12f; setPadding(dp(5), 0, dp(5), 0) }
     private fun buttonRow(vararg buttons: Button) = LinearLayout(this).apply {
@@ -190,7 +214,7 @@ class PlayerActivity : Activity() {
         })
         if (sleepDeadline > 0 && SystemClock.elapsedRealtime() >= sleepDeadline) { sleepDeadline = 0L; shouldPlay = false }
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).setPreferredAudioLanguage(config.getString("audioLanguage","")?.ifBlank { null }).setPreferredTextLanguage(config.getString("subtitleLanguage","")?.ifBlank { null }).build()
-        prepare(resumeAt, shouldPlay); handler.post(ticker)
+        prepare(resumeAt, shouldPlay && pendingResume < 0L); if (pendingResume >= 0L) showResume(); handler.post(ticker)
     }
     private fun prepare(position: Long, play: Boolean) {
         val p = player ?: return
@@ -203,7 +227,7 @@ class PlayerActivity : Activity() {
     }
     private fun positionKey() = "position:${queue[index]}"
     private fun save() {
-        if (queue.isEmpty()) return
+        if (queue.isEmpty() || pendingResume >= 0L) return
         player?.let { p -> resumeAt = if (p.playbackState == Player.STATE_ENDED) 0L else p.currentPosition; shouldPlay = p.playWhenReady; prefs.edit().putLong(positionKey(), resumeAt).apply() }
     }
     override fun onPause() { save(); super.onPause() }
@@ -215,7 +239,7 @@ class PlayerActivity : Activity() {
         player?.release(); player = null; super.onStop()
     }
     override fun onDestroy() { handler.removeCallbacksAndMessages(null); player?.release(); player = null; super.onDestroy() }
-    override fun onSaveInstanceState(outState: Bundle) { save(); outState.putInt("index", index); outState.putLong("position", resumeAt); outState.putBoolean("playing", shouldPlay); outState.putFloat("speed", speed); outState.putInt("zoom", zoomMode); outState.putBoolean("shuffle", shuffle); outState.putBoolean("repeat", repeat); outState.putLong("sleep", sleepDeadline); outState.putLong("pointA", pointA); outState.putLong("pointB", pointB); outState.putBoolean("audioOnly", audioOnly); super.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) { save(); outState.putInt("index", index); outState.putLong("position", resumeAt); outState.putLong("pendingResume", pendingResume); outState.putBoolean("playing", shouldPlay); outState.putFloat("speed", speed); outState.putInt("zoom", zoomMode); outState.putBoolean("shuffle", shuffle); outState.putBoolean("repeat", repeat); outState.putLong("sleep", sleepDeadline); outState.putLong("pointA", pointA); outState.putLong("pointB", pointB); outState.putBoolean("audioOnly", audioOnly); super.onSaveInstanceState(outState) }
     private fun updateUi() {
         val p = player ?: return
         val d = p.duration.coerceAtLeast(0)
@@ -226,9 +250,9 @@ class PlayerActivity : Activity() {
     private fun changeVideo(delta: Int) {
         val target = if (shuffle && delta > 0 && queue.size > 1) queue.indices.filter { it != index }.random() else index + delta
         if (target !in queue.indices) { message("No ${if (delta > 0) "next" else "previous"} video"); return }
-        save(); index = target; subtitle = null; pointA = -1L; pointB = -1L; resumeAt = if (config.getBoolean("resume",true) && !config.getBoolean("resumeFirst",false)) prefs.getLong(positionKey(),0L) else 0L; shouldPlay = true
+        save(); index = target; subtitle = null; pointA = -1L; pointB = -1L; chooseResumeStart(false); shouldPlay = true
         player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build() }
-        prepare(resumeAt, true)
+        prepare(resumeAt, pendingResume < 0L); if (pendingResume >= 0L) showResume()
     }
     private fun skip(delta: Long) { player?.let { p -> if (p.duration > 0) { val t = (p.currentPosition + delta).coerceIn(0, p.duration); p.seekTo(t); message(duration(t)) } } }
     private fun showControls(show: Boolean) {
@@ -236,15 +260,24 @@ class PlayerActivity : Activity() {
         top.visibility = if (visible) View.VISIBLE else View.GONE; bottom.visibility = top.visibility
         if (visible) armHide() else handler.removeCallbacks(hideControls)
     }
-    private fun armHide() { handler.removeCallbacks(hideControls); if (!tracking && !locked && player?.isPlaying == true) handler.postDelayed(hideControls, 5000) }
+    private fun armHide() { handler.removeCallbacks(hideControls); if (!tracking && !locked && player?.isPlaying == true) if (hideDelay > 0L) handler.postDelayed(hideControls, hideDelay) }
     private fun message(value: String) { if (isInPictureInPictureMode) return; hint.text = value; hint.visibility = View.VISIBLE; handler.removeCallbacks(hideHint); handler.postDelayed(hideHint, 800) }
     private fun lock() { locked = true; showControls(false); unlock.visibility = View.VISIBLE; message("Controls locked") }
     private fun rotate() { requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
     private fun setZoom(mode: Int) { zoomMode = mode; surface.resizeMode = mode; message(when (mode) { AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"; AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Stretch"; else -> "Fit" }) }
     private fun cycleZoom() { setZoom(when (zoomMode) { AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }) }
     private fun chooseSpeed() {
-        val values = floatArrayOf(.25f, .5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
-        AlertDialog.Builder(this).setTitle("Playback speed").setSingleChoiceItems(values.map { "${it}×" }.toTypedArray(), values.indexOfFirst { it == speed }) { d, i -> speed = values[i]; player?.setPlaybackSpeed(speed); prefs.edit().putFloat("defaultSpeed", speed).apply(); d.dismiss(); armHide() }.setNegativeButton("Cancel", null).show()
+        val slider = SeekBar(this).apply { max = 375; progress = (speed*100).toInt().coerceIn(25,400)-25 }
+        val label = text("Speed: " + ((slider.progress+25)/100f) + "×", 16)
+        val content = column().apply { setPadding(dp(20),dp(12),dp(20),dp(12)); addView(label); addView(slider) }
+        slider.setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(b:SeekBar, value:Int, fromUser:Boolean) { label.text = "Speed: " + ((value+25)/100f) + "×" }
+            override fun onStartTrackingTouch(b:SeekBar) {}
+            override fun onStopTrackingTouch(b:SeekBar) {}
+        })
+        AlertDialog.Builder(this).setTitle("Playback speed • 25–400%").setView(content)
+            .setPositiveButton("Apply") { _,_ -> speed = (slider.progress+25)/100f; player?.setPlaybackSpeed(speed); prefs.edit().putFloat("defaultSpeed",speed).apply() }
+            .setNegativeButton("Cancel",null).show()
     }
     private fun chooseTrack(type: Int) {
         val p = player ?: return
