@@ -75,6 +75,11 @@ class MainActivity : Activity() {
         tabButton("Library","library"); tabButton("Recent","recent"); tabButton("Favorites","favorites")
         tabs.addView(glassButton("+ File") { pickFile() }, LinearLayout.LayoutParams(0, dp(44), 1f))
         root.addView(tabs)
+        val tools=LinearLayout(this).apply { setPadding(dp(16),0,dp(16),dp(10)) }
+        tools.addView(glassButton("Playlists") { startActivity(Intent(this@MainActivity,PlaylistsActivity::class.java)) },LinearLayout.LayoutParams(0,dp(44),1f).apply { marginEnd=dp(8) })
+        tools.addView(glassButton("Media Manager") { startActivity(Intent(this@MainActivity,FolderBrowserActivity::class.java)) },LinearLayout.LayoutParams(0,dp(44),1f).apply { marginEnd=dp(8) })
+        tools.addView(glassButton("Refresh") { loadVideos() },LinearLayout.LayoutParams(0,dp(44),1f))
+        root.addView(tools)
         heading = text("Videos", 23, bold = true).apply {
             setPadding(dp(18), dp(10), dp(18), dp(4)); setOnClickListener { folder = null; tab = "library"; render() }
         }
@@ -270,11 +275,13 @@ class MainActivity : Activity() {
     }
     private fun showVideoMenu(v: Video) {
         val fav = v.uri.toString() in favorites()
-        AlertDialog.Builder(this).setTitle(v.name).setItems(arrayOf("Play",if(fav) "Remove from favorites" else "Add to favorites","Properties")) { _, i ->
+        AlertDialog.Builder(this).setTitle(v.name).setItems(arrayOf("Play",if(fav) "Remove from favorites" else "Add to favorites","Add to playlist","Cover / Trim","Properties")) { _, i ->
             when(i) {
                 0 -> play(v.uri,v.name,queue)
                 1 -> { val set=favorites().toMutableSet(); if(fav) set.remove(v.uri.toString()) else set.add(v.uri.toString()); prefs.edit().putStringSet("favorites",set).apply(); render() }
-                2 -> AlertDialog.Builder(this).setTitle("Video properties").setMessage(listOf(v.name,"Folder: "+v.folder,"Duration: "+duration(v.duration),"Size: "+ "%.2f MB".format(v.size/1048576.0),"Resolution: ${v.width} × ${v.height}","Type: "+v.mime).joinToString("\n")).setPositiveButton("Close",null).show()
+                2 -> PlaylistStore.choosePlaylist(this,v.uri,v.name)
+                3 -> startActivity(Intent(this,EditorActivity::class.java).apply { data=v.uri;addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);putExtra("duration",v.duration) })
+                4 -> AlertDialog.Builder(this).setTitle("Video properties").setMessage(listOf(v.name,"Folder: "+v.folder,"Duration: "+duration(v.duration),"Size: "+ "%.2f MB".format(v.size/1048576.0),"Resolution: ${v.width} × ${v.height}","Type: "+v.mime).joinToString("\n")).setPositiveButton("Close",null).show()
             }
         }.show()
     }

@@ -94,6 +94,8 @@ class PlayerActivity : Activity() {
     private var subtitle: MediaItem.SubtitleConfiguration? = null
     private var pickerPlaying = false
     private var zoomMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+    private var aspectName = "Default"
+    private var nightMode = false
     private val currentUri get() = Uri.parse(queue[index])
     private val hideControls = Runnable { if (player?.isPlaying == true && !locked) showControls(false) }
     private val hideHint = Runnable { hint.visibility = View.GONE }
@@ -131,11 +133,16 @@ class PlayerActivity : Activity() {
         subtitleColor = prefs.getInt("subtitleColor", Color.WHITE)
         subtitleBottom = prefs.getFloat("subtitleBottom", .08f)
         zoomMode = state?.getInt("zoom") ?: AspectRatioFrameLayout.RESIZE_MODE_FIT
+        aspectName = config.getString("aspectRatio","Default") ?: "Default"
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = when(config.getString("orientation","auto")) { "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT; else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         makeUi(); applySubtitleStyle(); immersive()
+        if(aspectName!="Default") {
+            val pieces=aspectName.split(":"); val w=pieces.getOrNull(0)?.toFloatOrNull();val h=pieces.getOrNull(1)?.toFloatOrNull()
+            if(w!=null && h!=null && h>0) surface.post { surface.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)?.setAspectRatio(w/h) }
+        }
     }
     private fun chooseResumeStart(first: Boolean) {
         val mode = config.getString("resumeMode", if (config.getBoolean("resume",true)) "yes" else "no")
@@ -157,7 +164,7 @@ class PlayerActivity : Activity() {
         pendingResume = -1L; resumeAt = position
         player?.seekTo(position); player?.playWhenReady = shouldPlay
     }
-    private fun button(label: String, action: () -> Unit) = glassButton(label) { action(); armHide() }.apply { textSize = 12f; setPadding(dp(5), 0, dp(5), 0) }
+    private fun button(label: String, action: () -> Unit) = glassButton(label) { action(); armHide() }.apply { textSize = 12f; setPadding(dp(5), 0, dp(5), 0); ControlIcons.decorate(this,label) }
     private fun buttonRow(vararg buttons: Button) = LinearLayout(this).apply {
         gravity = Gravity.CENTER; buttons.forEach { addView(it, LinearLayout.LayoutParams(0, dp(48), 1f)) }
     }
@@ -171,7 +178,7 @@ class PlayerActivity : Activity() {
         top.addView(button("Back") { finish() })
         title = text(names[index], 16, bold = true).apply { maxLines = 2 }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(button("Audio") { audioMenu() }); top.addView(button("Subs") { subtitlesMenu() })
+        top.addView(button("Audio") { audioMenu() }); top.addView(button("Subs") { subtitlesMenu() }); top.addView(button("Tools") { shortcuts() })
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         bottom = column().apply { background = glass(true, 18); setPadding(dp(10), dp(8), dp(10), dp(6)) }
         clock = text("0:00 / 0:00", 12, muted).apply { gravity = Gravity.CENTER }
@@ -244,7 +251,7 @@ class PlayerActivity : Activity() {
         val p = player ?: return
         val d = p.duration.coerceAtLeast(0)
         if (!tracking && !seeking) { seek.progress = if (d > 0) (p.currentPosition.coerceIn(0, d) * 1000 / d).toInt() else 0; clock.text = "${duration(p.currentPosition)} / ${duration(d)}" }
-        toggle.text = if (p.isPlaying) "Pause" else "Play"
+        ControlIcons.decorate(toggle,if(p.isPlaying) "Pause" else "Play")
         window.setFlags(if (p.isPlaying) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0, WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
     private fun changeVideo(delta: Int) {
@@ -328,7 +335,7 @@ class PlayerActivity : Activity() {
             if (shuffle) "Shuffle: on" else "Shuffle: off",
             "A–B repeat", "Bookmarks", "Sleep timer", "Playback queue",
             "Picture-in-picture", "Start from beginning", "Video information",
-            if (audioOnly) "Restore video" else "Play as audio (while open)"
+            if (audioOnly) "Restore video" else "Play as audio (while open)", "Aspect ratio", "Cover / Trim", "Quick shortcuts"
         )
         AlertDialog.Builder(this).setTitle("Playback tools").setItems(entries) { _, i ->
             when (i) {
@@ -342,6 +349,74 @@ class PlayerActivity : Activity() {
                 7 -> player?.seekTo(0)
                 8 -> videoInfo()
                 9 -> { audioOnly = !audioOnly; player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build() }; message(if (audioOnly) "Audio only" else "Video enabled") }
+                10 -> aspectMenu()
+                11 -> launchEditor()
+                12 -> shortcuts()
+            }
+        }.show()
+    }
+
+    private fun launchEditor() {
+        val p=player ?: return
+        startActivity(Intent(this,EditorActivity::class.java).apply {
+            data=currentUri; addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            putExtra("duration",p.duration.coerceAtLeast(0)); putExtra("position",p.currentPosition.coerceAtLeast(0))
+        })
+    }
+    private fun aspectMenu() {
+        val choices=arrayOf("Default","1:1","4:3","16:9","Fit","Zoom","Stretch","Custom…")
+        AlertDialog.Builder(this).setTitle("Aspect ratio").setItems(choices) { _,i ->
+            when(i) {
+                0 -> applyAspect(0f,"Default")
+                1 -> applyAspect(1f,"1:1")
+                2 -> applyAspect(4f/3f,"4:3")
+                3 -> applyAspect(16f/9f,"16:9")
+                4 -> setZoom(AspectRatioFrameLayout.RESIZE_MODE_FIT)
+                5 -> setZoom(AspectRatioFrameLayout.RESIZE_MODE_ZOOM)
+                6 -> setZoom(AspectRatioFrameLayout.RESIZE_MODE_FILL)
+                7 -> {
+                    val input=EditText(this).apply{ hint="21:9";setSingleLine(true) }
+                    AlertDialog.Builder(this).setTitle("Custom aspect ratio").setView(input).setPositiveButton("Apply") { _,_ ->
+                        val parts=input.text.toString().split(':')
+                        val width=parts.getOrNull(0)?.toFloatOrNull()
+                        val height=parts.getOrNull(1)?.toFloatOrNull()
+                        if(width!=null && height!=null && width>0 && height>0 && width/height in .25f..5f) applyAspect(width/height,input.text.toString())
+                        else Toast.makeText(this,"Enter a ratio such as 21:9",Toast.LENGTH_SHORT).show()
+                    }.setNegativeButton("Cancel",null).show()
+                }
+            }
+        }.show()
+    }
+    private fun applyAspect(ratio:Float,name:String) {
+        aspectName=name
+        val frame=surface.findViewById<AspectRatioFrameLayout>(androidx.media3.ui.R.id.exo_content_frame)
+        if(ratio>0f) {
+            surface.resizeMode=AspectRatioFrameLayout.RESIZE_MODE_FIT
+            frame?.setAspectRatio(ratio)
+        } else frame?.setAspectRatio(0f)
+        message("Aspect: $name")
+        AlertDialog.Builder(this).setMessage("Apply to all videos?")
+            .setPositiveButton("All videos") { _,_ -> config.edit().putString("aspectRatio",name).apply() }
+            .setNegativeButton("Current video",null).show()
+    }
+    private fun shortcuts() {
+        val actions=arrayOf("Aspect ratio","Cover / Trim","Screenshot / frame capture","Night mode","Information","Playback speed","Audio tracks","Subtitles","A–B repeat","Bookmarks","Sleep timer","Shuffle","Repeat one","Rotate","Lock")
+        AlertDialog.Builder(this).setTitle("Quick shortcuts").setItems(actions) { _,i ->
+            when(i) {
+                0 -> aspectMenu()
+                1,2 -> launchEditor()
+                3 -> { nightMode=!nightMode;surface.alpha=if(nightMode) .75f else 1f;message(if(nightMode)"Night mode" else "Normal mode") }
+                4 -> videoInfo()
+                5 -> chooseSpeed()
+                6 -> audioMenu()
+                7 -> subtitlesMenu()
+                8 -> abMenu()
+                9 -> bookmarks()
+                10 -> sleepMenu()
+                11 -> { shuffle=!shuffle;message(if(shuffle)"Shuffle on" else "Shuffle off") }
+                12 -> { repeat=!repeat;player?.repeatMode=if(repeat)Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF;message(if(repeat)"Repeat on" else "Repeat off") }
+                13 -> rotate()
+                14 -> lock()
             }
         }.show()
     }
