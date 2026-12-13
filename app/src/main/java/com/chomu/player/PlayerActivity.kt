@@ -199,7 +199,7 @@ class PlayerActivity : Activity() {
     private fun cycleZoom() { setZoom(when (zoomMode) { AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }) }
     private fun chooseSpeed() {
         val values = floatArrayOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
-        AlertDialog.Builder(this).setTitle("Playback speed").setSingleChoiceItems(values.map { "${it}×" }.toTypedArray(), values.indexOf(speed)) { d, i -> speed = values[i]; player?.setPlaybackSpeed(speed); d.dismiss(); armHide() }.setNegativeButton("Cancel", null).show()
+        AlertDialog.Builder(this).setTitle("Playback speed").setSingleChoiceItems(values.map { "${it}×" }.toTypedArray(), values.indexOfFirst { it == speed }) { d, i -> speed = values[i]; player?.setPlaybackSpeed(speed); d.dismiss(); armHide() }.setNegativeButton("Cancel", null).show()
     }
     private fun chooseTrack(type: Int) {
         val p = player ?: return
