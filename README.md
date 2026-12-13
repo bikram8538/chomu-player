@@ -1,39 +1,34 @@
 # Chomu Player
 
-**Just play. Stay offline.** Independent Android video-player development preview, built with Kotlin and AndroidX Media3. Package: `com.chomu.player`. Android 8+ (API 26), compile/target API 36. This repository contains original Chomu source, not MX Player's APK or proprietary assets.
+**Play offline. Update from GitHub.** Independent black-and-white glass-style Android video player.
 
-## Preview features
-- Local MediaStore video and folder browser, search, sorting and Android file picker.
-- Fullscreen playback, seek, speed, repeat, previous/next, and saved playback positions.
-- Left-side brightness, right-side volume, horizontal seek gestures, tap controls, pinch fit/zoom, and fit/zoom/stretch.
-- Audio and subtitle track selection; external SRT, VTT, ASS and SSA subtitles.
-- Picture-in-picture, orientation toggle, and screen-control lock.
-- Original dark interface, no ads, no account, no analytics, no Internet permission.
+## Download
+- [Latest GitHub release](https://github.com/bikram8538/chomu-player/releases/latest)
+- [Build status](https://github.com/bikram8538/chomu-player/actions)
 
-Codec support depends on the device. No bundled FFmpeg software video decoder, MX-specific HW+ mode, background audio service, private vault, subtitle timing adjustment, light theme, or thumbnail cache yet. MediaStore groups by display folder name. This is an untested development preview, not a production release. Android 16 may ignore orientation on large screens. Android document providers are separate apps; the file picker requests local-only documents.
+## In-app updates (GitHub APK)
+On app launch, Chomu checks the official public GitHub Releases API over HTTPS, no more than once every 15 minutes after a successful check. When a newer version is published, the app offers **Download & install** or **Later**. Settings > General provides **Check for updates now** and a switch to disable launch checks.
 
-## Downloads and CI
-[Releases](https://github.com/bikram8538/chomu-player/releases) · [Actions](https://github.com/bikram8538/chomu-player/actions)
+After approval, Chomu downloads the official GitHub APK into its private cache, enforces the release's size, verifies its SHA-256 against GitHub release metadata, and checks the APK package name, version code and signing certificate against the installed app. Only then does it open Android's package installer. Android still requires you to confirm installation and may request its **Install unknown apps** permission. Chomu cannot silently update itself.
 
-The build workflow compiles and verifies the APK, checks for unwanted network permissions, and publishes the result on GitHub Releases. Use Actions > Build Chomu Player > Run workflow to manually build.
+**IMPORTANT — permanent signing required:** The GitHub workflow uses a temporary debug key if signing secrets are missing. Such previews may be signed with different certificates and **cannot update one another without uninstalling**. To preserve app data and have the in-app updater work, configure these four GitHub Actions secrets with one private signing keystore and reuse it forever:
 
-## Stable signing for future updates
-By default, preview builds use CI debug signing. Fresh runners may use different signing keys, so updating can require uninstall/reinstall and local data loss. Configure a permanent key before installing a build you want to keep. Generate and securely back up your own key; never commit it or share passwords.
+- `CHOMU_KEYSTORE_BASE64`
+- `CHOMU_KEYSTORE_PASSWORD`
+- `CHOMU_KEY_ALIAS`
+- `CHOMU_KEY_PASSWORD`
 
-```sh
-keytool -genkeypair -v -keystore chomu-release.jks -alias chomu -keyalg RSA -keysize 4096 -validity 10000
-```
+Never commit the keystore or passwords. Keep an offline backup of the keystore. An existing debug-signed install may require **one manual reinstall** when moving to the stable signing key; back up app data/settings first. Future releases using the same key can update in place.
 
-Base64-encode the keystore locally. On macOS: `base64 -i chomu-release.jks | tr -d '\n'`. On Linux: `base64 -w 0 chomu-release.jks`. Set repository Actions secrets:
-- CHOMU_KEYSTORE_BASE64
-- CHOMU_KEYSTORE_PASSWORD
-- CHOMU_KEY_ALIAS
-- CHOMU_KEY_PASSWORD
+An APK already installed without an updater cannot discover an update. Install this updater-enabled version once from GitHub. In-app update applies only to later releases.
 
-Run the workflow again to produce signed APK and AAB. Keep the same signing key for sideloaded updates. Google Play App Signing may use a different distribution key; plan migration before publication.
+## Offline behavior and privacy
+Media playback, browsing, transcoding and local playlists work without internet. Chomu uses the `INTERNET` permission **only for optional GitHub release metadata and downloading an approved update**; no account, cloud library, ad/analytics SDK, streaming service or media upload is included. Turning off automatic checks stops launch-time GitHub requests. Manual update checks remain available. This is the GitHub-distributed APK; Google Play distribution would need Play's own update path and a separate permission review.
 
-## Local build
-Install JDK 17, Gradle 8.13, Android SDK platform 36 and build tools 35.0.0. Set ANDROID_HOME or local.properties, then run `gradle :app:assembleDebug`. The CI uses a pinned Gradle installation rather than committing a binary wrapper.
+## Project features
+MediaStore and user-granted folder browsing, hidden-file scans, list/grid sorting, favorites, playlists, audio/subtitle selection, playback speed, A–B loop, bookmarks, sleep timer, picture-in-picture, cover/trim tools and monochrome glass surfaces. Features are a development preview and do not equal complete MX Player feature parity. Advanced decoding, background audio and additional user-reference settings are still being developed.
 
-## Before publishing
-Verify build, installation, library permissions, SD card, subtitles, tracks, playback controls, rotation, PiP, gestures, airplane mode, large libraries, unsupported codecs and update signing on real devices. Review third-party licenses, privacy disclosures, accessibility, branding, and current Play Store policies.
+## Build
+Kotlin, AndroidX Media3, API 26+, Gradle 8.13, JDK 17, Android SDK 36. GitHub Actions compiles and publishes signed release APK/AAB when the four signing secrets are configured; otherwise a development APK is produced. Check the build result before installing.
+
+See [privacy](PRIVACY.md) and [GitHub Actions](https://github.com/bikram8538/chomu-player/actions).

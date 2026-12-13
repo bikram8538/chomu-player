@@ -71,8 +71,11 @@ jobs:
           set -euo pipefail
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Chomu-Player.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions dist/Chomu-Player.apk | tee permissions.txt
-          if grep -Eq 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)' permissions.txt; then
-            echo 'Unexpected network permission'; exit 1
+          if grep -q "android.permission.ACCESS_NETWORK_STATE" permissions.txt; then
+            echo "Unexpected network-state permission"; exit 1
+          fi
+          if ! grep -q "android.permission.INTERNET" permissions.txt; then
+            echo "Missing INTERNET permission for GitHub update checker"; exit 1
           fi
           (cd dist && sha256sum Chomu-Player.* > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4

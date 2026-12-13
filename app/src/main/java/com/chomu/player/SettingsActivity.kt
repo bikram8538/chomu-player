@@ -162,7 +162,10 @@ class SettingsActivity : Activity() {
                 section("Settings backup")
                 item("Export settings", "Save display and playback preferences to a local JSON file.") { selectSettingsFile(true) }
                 item("Import settings", "Restore preferences from a Chomu settings JSON file.") { selectSettingsFile(false) }
-                item("Privacy", "No internet permission, ads, accounts or analytics.") { show("About") }
+                section("App updates • GitHub distribution")
+                flag("Check for updates when opening","Checks public GitHub Releases. Playback works without internet.","checkUpdatesOnOpen",true)
+                item("Check for updates now","Compare with the latest Chomu Player release.") { GithubUpdater.check(this,true) }
+                item("Privacy", "No accounts, ads or analytics. GitHub releases are checked only for updates.") { show("About") }
             }
             "About" -> {
                 section("CHOMU PLAYER")

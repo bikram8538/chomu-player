@@ -118,6 +118,7 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         setContentView(root); safeInsets(root)
+        GithubUpdater.check(this)
         render()
         handleViewIntent(intent)
         if (!hasPermission() && intent.action != Intent.ACTION_VIEW) requestAccess()
