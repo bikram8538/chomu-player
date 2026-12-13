@@ -51,7 +51,7 @@ class FolderBrowserActivity : Activity() {
         try{contentResolver.takePersistableUriPermission(tree!!,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)}
         catch(_:Exception){try{contentResolver.takePersistableUriPermission(tree!!,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}}
         options().edit().putString("saf_tree",tree.toString()).apply()
-        folderId=DocumentsContract.getTreeDocumentId(tree)
+        folderId=DocumentsContract.getTreeDocumentId(tree!!)
         path.clear();render()
     }
     private fun render(){
@@ -85,7 +85,7 @@ class FolderBrowserActivity : Activity() {
             content.setOnLongClickListener { fileActions(file);true }
         }
     }
-    private fun docUri(file:Entry):Uri=DocumentsContract.buildDocumentUriUsingTree(tree,file.id)
+    private fun docUri(file:Entry):Uri=DocumentsContract.buildDocumentUriUsingTree(tree ?: error("Select a folder first"),file.id)
     private fun open(file:Entry){
         val ext=file.name.substringAfterLast('.', "").lowercase()
         if(!file.mime.startsWith("video/") && ext !in setOf("mp4","mkv","webm","avi","mov","3gp","ts","m4v","flv","wmv")){
