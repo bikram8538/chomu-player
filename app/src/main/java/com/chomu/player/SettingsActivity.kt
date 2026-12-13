@@ -70,6 +70,7 @@ class SettingsActivity : Activity() {
                 flag("Show file extension", "", "fieldExtension")
                 choice("New video indicator", "newDays", arrayOf("0","1","3","7","30"), "3", arrayOf("Off","1 day","3 days","7 days","30 days"))
                 section("Scan")
+                flag("Show hidden files","In manually selected Media Manager folders","showHidden",false)
                 item("Media source", "Android MediaStore; only files accessible to Chomu. Android-indexed .nomedia and hidden file restrictions apply.") { AlertDialog.Builder(this).setMessage("Use Open file in the library to select a video outside the indexed library. Chomu does not request unrestricted storage access.").setPositiveButton("OK", null).show() }
                 item("File extensions", prefs.getString("extensions", "")?.ifBlank { "All indexed video types" } ?: "All indexed video types") {
                     val input = EditText(this).apply { setSingleLine(true); hint = "mp4, mkv, webm"; setText(prefs.getString("extensions", "")) }
@@ -92,6 +93,9 @@ class SettingsActivity : Activity() {
                 section("Display")
                 choice("Default orientation","orientation",arrayOf("auto","landscape","portrait"),"auto",arrayOf("Automatic","Landscape","Portrait"))
                 flag("Immersive fullscreen","Hide system bars during playback","fullscreen")
+                flag("Clock in player","Show local time in the player header","showClock",false)
+                flag("Battery level in player","Display the current battery percentage","showBattery",false)
+                flag("Remaining playback time","Show remaining time next to elapsed position","showRemaining",false)
             }
             "Controls" -> {
                 section("Gestures")
@@ -171,7 +175,7 @@ class SettingsActivity : Activity() {
         "orientation","fullscreen","brightness","volume","seek","doubleTap","holdSpeed",
         "holdSpeedValue","pinch","seekSeconds","resumeMode","resumeFirst","backToList",
         "decoderFallback","audioLanguage","headset","volumePanel","subtitleLanguage",
-        "showHidden","controlsTimeoutMs","aspectRatio"
+        "showHidden","showClock","showBattery","showRemaining","controlsTimeoutMs","aspectRatio"
     )
     private val playbackKeys = setOf("defaultSpeed","subtitleSize","subtitleColor","subtitleBottom")
     private fun selectSettingsFile(export:Boolean) {
@@ -218,7 +222,7 @@ class SettingsActivity : Activity() {
                 val boolKeys=setOf("descending","thumbnails","lastMarker","continue","fieldDuration",
                     "fieldSize","fieldResolution","fieldExtension","fullscreen","brightness",
                     "volume","seek","doubleTap","holdSpeed","pinch","resumeFirst","backToList",
-                    "decoderFallback","headset","volumePanel","showHidden")
+                    "decoderFallback","headset","volumePanel","showHidden","showClock","showBattery","showRemaining")
                 val longKeys=setOf("controlsTimeoutMs")
                 val floatKeys=setOf("holdSpeedValue")
                 val e=prefs.edit()

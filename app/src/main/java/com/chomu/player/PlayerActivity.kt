@@ -15,6 +15,8 @@ import androidx.media3.ui.CaptionStyleCompat
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.BatteryManager
+import android.text.format.DateFormat
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -50,6 +52,7 @@ class PlayerActivity : Activity() {
     private lateinit var bottom: LinearLayout
     private lateinit var title: TextView
     private lateinit var clock: TextView
+    private lateinit var statusOverlay: TextView
     private lateinit var hint: TextView
     private lateinit var toggle: Button
     private lateinit var seek: SeekBar
@@ -178,6 +181,8 @@ class PlayerActivity : Activity() {
         top.addView(button("Back") { finish() })
         title = text(names[index], 16, bold = true).apply { maxLines = 2 }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        statusOverlay=text("",11,muted).apply{gravity=Gravity.CENTER;setPadding(dp(4),0,dp(4),0)}
+        top.addView(statusOverlay)
         top.addView(button("Audio") { audioMenu() }); top.addView(button("Subs") { subtitlesMenu() }); top.addView(button("Tools") { shortcuts() })
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         bottom = column().apply { background = glass(true, 18); setPadding(dp(10), dp(8), dp(10), dp(6)) }
@@ -249,8 +254,16 @@ class PlayerActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) { save(); outState.putInt("index", index); outState.putLong("position", resumeAt); outState.putLong("pendingResume", pendingResume); outState.putBoolean("playing", shouldPlay); outState.putFloat("speed", speed); outState.putInt("zoom", zoomMode); outState.putBoolean("shuffle", shuffle); outState.putBoolean("repeat", repeat); outState.putLong("sleep", sleepDeadline); outState.putLong("pointA", pointA); outState.putLong("pointB", pointB); outState.putBoolean("audioOnly", audioOnly); super.onSaveInstanceState(outState) }
     private fun updateUi() {
         val p = player ?: return
+        val overlays=mutableListOf<String>()
+        if (config.getBoolean("showClock",false)) overlays.add(DateFormat.getTimeFormat(this).format(java.util.Date()))
+        if (config.getBoolean("showBattery",false)) {
+            val battery=(getSystemService(BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (battery in 0..100) overlays.add(battery.toString()+"%")
+        }
+        statusOverlay.text=overlays.joinToString(" • ")
+        statusOverlay.visibility=if(overlays.isEmpty()) View.GONE else View.VISIBLE
         val d = p.duration.coerceAtLeast(0)
-        if (!tracking && !seeking) { seek.progress = if (d > 0) (p.currentPosition.coerceIn(0, d) * 1000 / d).toInt() else 0; clock.text = "${duration(p.currentPosition)} / ${duration(d)}" }
+        if (!tracking && !seeking) { seek.progress = if (d > 0) (p.currentPosition.coerceIn(0, d) * 1000 / d).toInt() else 0; clock.text = if(config.getBoolean("showRemaining",false)) duration(p.currentPosition)+" / −"+duration((d-p.currentPosition).coerceAtLeast(0)) else duration(p.currentPosition)+" / "+duration(d) }
         ControlIcons.decorate(toggle,if(p.isPlaying) "Pause" else "Play")
         window.setFlags(if (p.isPlaying) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0, WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
@@ -479,7 +492,12 @@ class PlayerActivity : Activity() {
             "Video: " + (vf?.sampleMimeType ?: "Unknown"),
             "Resolution: " + (if (vf != null && vf.width > 0 && vf.height > 0) "${vf.width} × ${vf.height}" else "Unknown"),
             "Audio: " + (af?.sampleMimeType ?: "Unknown"),
-            "Audio channels: " + (af?.channelCount?.takeIf { it > 0 }?.toString() ?: "Unknown")
+            "Audio channels: " + (af?.channelCount?.takeIf { it > 0 }?.toString() ?: "Unknown"),
+            "Frame rate: " + (vf?.frameRate?.takeIf { it > 0 }?.let { "%.2f fps".format(it) } ?: "Unknown"),
+            "Video bitrate: " + (vf?.bitrate?.takeIf { it > 0 }?.let { (it/1000).toString()+" kbps" } ?: "Unknown"),
+            "Codec profile: " + (vf?.codecs ?: "Unknown"),
+            "Audio sample rate: " + (af?.sampleRate?.takeIf { it > 0 }?.let { it.toString()+" Hz" } ?: "Unknown"),
+            "Audio bitrate: " + (af?.bitrate?.takeIf { it > 0 }?.let { (it/1000).toString()+" kbps" } ?: "Unknown")
         ).joinToString("\n")
         AlertDialog.Builder(this).setTitle("Video information").setMessage(detail).setPositiveButton("OK", null).show()
     }
