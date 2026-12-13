@@ -2,6 +2,9 @@ package com.chomu.player
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
+import android.net.Uri
+import org.json.JSONObject
 import android.os.Bundle
 import android.graphics.Color
 import android.view.Gravity
@@ -149,6 +152,9 @@ class SettingsActivity : Activity() {
                 item("Reset settings", "Restore library and playback preferences without deleting videos or favorites.") {
                     AlertDialog.Builder(this).setTitle("Reset settings?").setPositiveButton("Reset") { _,_ -> val keep=prefs.getStringSet("favorites",emptySet())?.toSet() ?: emptySet(); prefs.edit().clear().putStringSet("favorites",keep).apply(); playback.edit().remove("defaultSpeed").remove("subtitleSize").remove("subtitleColor").remove("subtitleBottom").apply(); show(page) }.setNegativeButton("Cancel",null).show()
                 }
+                section("Settings backup")
+                item("Export settings", "Save display and playback preferences to a local JSON file.") { selectSettingsFile(true) }
+                item("Import settings", "Restore preferences from a Chomu settings JSON file.") { selectSettingsFile(false) }
                 item("Privacy", "No internet permission, ads, accounts or analytics.") { show("About") }
             }
             "About" -> {
@@ -158,6 +164,93 @@ class SettingsActivity : Activity() {
             }
         }
     }
+
+    private val exportKeys = setOf(
+        "layout","viewMode","sort","descending","thumbnails","lastMarker","continue",
+        "fieldDuration","fieldSize","fieldResolution","fieldExtension","newDays","extensions",
+        "orientation","fullscreen","brightness","volume","seek","doubleTap","holdSpeed",
+        "holdSpeedValue","pinch","seekSeconds","resumeMode","resumeFirst","backToList",
+        "decoderFallback","audioLanguage","headset","volumePanel","subtitleLanguage",
+        "showHidden","controlsTimeoutMs","aspectRatio"
+    )
+    private val playbackKeys = setOf("defaultSpeed","subtitleSize","subtitleColor","subtitleBottom")
+    private fun selectSettingsFile(export:Boolean) {
+        val request=if(export) 81 else 82
+        val intent=Intent(if(export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type="application/json"
+            putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+            if(export) putExtra(Intent.EXTRA_TITLE,"Chomu-Settings.json")
+        }
+        try { startActivityForResult(intent,request) }
+        catch(_:Exception){Toast.makeText(this,"No compatible document picker",Toast.LENGTH_LONG).show()}
+    }
+    @Deprecated("Document picker compatibility")
+    override fun onActivityResult(request:Int,result:Int,data:Intent?) {
+        super.onActivityResult(request,result,data)
+        if(result!=RESULT_OK || request !in listOf(81,82)) return
+        val uri=data?.data?.takeIf {it.scheme=="content"} ?: return
+        if(request==81) {
+            val json=JSONObject().put("format","chomu-settings").put("version",1)
+            val display=JSONObject()
+            prefs.all.forEach { (key,value) ->
+                if(key in exportKeys && value!=null) display.put(key,value)
+            }
+            val player=JSONObject()
+            playback.all.forEach { (key,value) ->
+                if(key in playbackKeys && value!=null)player.put(key,value)
+            }
+            json.put("display",display).put("playback",player)
+            try {
+                contentResolver.openOutputStream(uri,"w")?.bufferedWriter()?.use {it.write(json.toString(2))}
+                    ?: error("Destination cannot be opened")
+                Toast.makeText(this,"Settings exported",Toast.LENGTH_LONG).show()
+            }catch(e:Exception){Toast.makeText(this,"Export failed: "+e.message,Toast.LENGTH_LONG).show()}
+        } else {
+            try {
+                val text=contentResolver.openInputStream(uri)?.bufferedReader()?.use {it.readText().take(65537)}
+                    ?: error("Cannot read selected file")
+                require(text.length<=65536){"Settings file is too large"}
+                val json=JSONObject(text)
+                require(json.optString("format")=="chomu-settings" && json.optInt("version")==1){"Not a Chomu settings export"}
+                val savedPrefs=json.optJSONObject("display") ?: JSONObject()
+                val savedPlayer=json.optJSONObject("playback") ?: JSONObject()
+                val boolKeys=setOf("descending","thumbnails","lastMarker","continue","fieldDuration",
+                    "fieldSize","fieldResolution","fieldExtension","fullscreen","brightness",
+                    "volume","seek","doubleTap","holdSpeed","pinch","resumeFirst","backToList",
+                    "decoderFallback","headset","volumePanel","showHidden")
+                val longKeys=setOf("controlsTimeoutMs")
+                val floatKeys=setOf("holdSpeedValue")
+                val e=prefs.edit()
+                for(key in exportKeys) {
+                    if(!savedPrefs.has(key) || savedPrefs.isNull(key))continue
+                    val value=savedPrefs.get(key)
+                    when {
+                        key in boolKeys && value is Boolean -> e.putBoolean(key,value)
+                        key in longKeys && value is Number -> e.putLong(key,value.toLong().coerceIn(0L,60000L))
+                        key in floatKeys && value is Number -> e.putFloat(key,value.toFloat().coerceIn(.25f,4f))
+                        key !in boolKeys && key !in longKeys && key !in floatKeys && value is String -> e.putString(key,value.take(200))
+                    }
+                }
+                e.apply()
+                val p=playback.edit()
+                savedPlayer.optDouble("defaultSpeed",Double.NaN).takeIf {it.isFinite()}?.let {
+                    p.putFloat("defaultSpeed",it.toFloat().coerceIn(.25f,4f))
+                }
+                savedPlayer.optDouble("subtitleSize",Double.NaN).takeIf {it.isFinite()}?.let {
+                    p.putFloat("subtitleSize",it.toFloat().coerceIn(.02f,.10f))
+                }
+                savedPlayer.optDouble("subtitleBottom",Double.NaN).takeIf {it.isFinite()}?.let {
+                    p.putFloat("subtitleBottom",it.toFloat().coerceIn(0f,.4f))
+                }
+                if(savedPlayer.has("subtitleColor"))p.putInt("subtitleColor",savedPlayer.optInt("subtitleColor",android.graphics.Color.WHITE))
+                p.apply()
+                Toast.makeText(this,"Settings imported",Toast.LENGTH_LONG).show()
+                show(page)
+            }catch(e:Exception){Toast.makeText(this,"Import failed: "+e.message,Toast.LENGTH_LONG).show()}
+        }
+    }
+
     private fun speedEditor(current: Float, longPress: Boolean = false) {
         val bar=SeekBar(this).apply { max=375; progress=(current*100).toInt().coerceIn(25,400)-25 }
         val label=text("${current}×",16)
