@@ -1,0 +1,84 @@
+name: Build Chomu Player
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: chomu-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CHOMU_VERSION_CODE: ${{ github.run_number }}
+      CHOMU_VERSION_NAME: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Install Android SDK packages
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - name: Prepare signing (optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CHOMU_KEYSTORE_BASE64 }}
+          CHOMU_KEYSTORE_PASSWORD: ${{ secrets.CHOMU_KEYSTORE_PASSWORD }}
+          CHOMU_KEY_ALIAS: ${{ secrets.CHOMU_KEY_ALIAS }}
+          CHOMU_KEY_PASSWORD: ${{ secrets.CHOMU_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_BASE64" ]]; then
+            test -n "$CHOMU_KEYSTORE_PASSWORD" && test -n "$CHOMU_KEY_ALIAS" && test -n "$CHOMU_KEY_PASSWORD"
+            umask 077
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/chomu.jks"
+            printf 'CHOMU_KEYSTORE_PATH=%s\n' "$RUNNER_TEMP/chomu.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Compile and package
+        env:
+          CHOMU_KEYSTORE_PASSWORD: ${{ secrets.CHOMU_KEYSTORE_PASSWORD }}
+          CHOMU_KEY_ALIAS: ${{ secrets.CHOMU_KEY_ALIAS }}
+          CHOMU_KEY_PASSWORD: ${{ secrets.CHOMU_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [[ -n "${CHOMU_KEYSTORE_PATH:-}" ]]; then
+            gradle --no-daemon :app:assembleRelease :app:bundleRelease
+            cp app/build/outputs/apk/release/app-release.apk dist/Chomu-Player.apk
+            cp app/build/outputs/bundle/release/app-release.aab dist/Chomu-Player.aab
+            echo 'Signed release APK and AAB.' > release-notes.txt
+          else
+            gradle --no-daemon :app:assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk dist/Chomu-Player.apk
+            echo 'Development APK only. Debug signing keys may differ between builds; uninstalling the previous version may be required. Configure repository signing secrets for upgradeable releases.' > release-notes.txt
+          fi
+      - name: Verify APK and offline permissions
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/Chomu-Player.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions dist/Chomu-Player.apk | tee permissions.txt
+          if grep -Eq 'android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)' permissions.txt; then
+            echo 'Unexpected network permission'; exit 1
+          fi
+          (cd dist && sha256sum Chomu-Player.* > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chomu-Player-${{ github.run_number }}
+          path: dist/
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" dist/* --target "$GITHUB_SHA" --title "Chomu Player ${CHOMU_VERSION_NAME} (preview)" --notes-file release-notes.txt --latest
+      - name: Remove signing file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/chomu.jks"
