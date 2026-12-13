@@ -31,7 +31,7 @@ internal object PlaylistStore {
         return (0 until a.length()).mapNotNull { i->
             val j=a.optJSONObject(i) ?: return@mapNotNull null
             val uri=j.optString("uri")
-            if(uri.startsWith("content://")) Video(uri,j.optString("title","Video")) else null
+            if(uri.startsWith("content://") || uri.startsWith("file://")) Video(uri,j.optString("title","Video")) else null
         }
     }
     private fun save(activity:Activity,name:String,items:List<Video>) {

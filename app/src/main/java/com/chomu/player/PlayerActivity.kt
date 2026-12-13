@@ -115,10 +115,10 @@ class PlayerActivity : Activity() {
     }
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val input = intent.data?.takeIf { it.scheme == "content" } ?: run { finish(); return }
+        val input = intent.data?.takeIf { it.scheme == "content" || it.scheme == "file" } ?: run { finish(); return }
         val inputQueue = intent.getStringArrayListExtra("queue").orEmpty()
         val inputNames = intent.getStringArrayListExtra("titles").orEmpty()
-        inputQueue.forEachIndexed { i, uri -> if (Uri.parse(uri).scheme == "content") { queue.add(uri); names.add(inputNames.getOrNull(i) ?: "Video") } }
+        inputQueue.forEachIndexed { i, uri -> if (Uri.parse(uri).scheme == "content" || Uri.parse(uri).scheme == "file") { queue.add(uri); names.add(inputNames.getOrNull(i) ?: "Video") } }
         if (!queue.contains(input.toString())) { queue = arrayListOf(input.toString()); names = arrayListOf(intent.getStringExtra("title") ?: "Video") }
         index = (state?.getInt("index") ?: queue.indexOf(input.toString())).coerceIn(0, queue.lastIndex)
         resumeAt = state?.getLong("position") ?: 0L

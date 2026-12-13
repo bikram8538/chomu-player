@@ -7,3 +7,7 @@ Chomu Player plays videos stored on your device. Video-library access is used to
 Media playback and browsing do not require network access. There are no ads, analytics SDKs, accounts or cloud-media features. Android's document providers and installer are separate apps and may have their own privacy practices.
 
 This is a draft; review against the actual release, applicable policy, and platform requirements before distributing through app stores.
+
+## Optional broad storage access
+
+If the user enables **Show hidden folders** and explicitly grants Android **All files access**, Chomu reads filenames, paths and media information from accessible shared storage to populate its local video library, including dot-prefixed folders and `.nomedia` folders. No content is uploaded. This permission is optional; users can revoke it in Android settings. System-protected and other applications' private locations remain inaccessible.

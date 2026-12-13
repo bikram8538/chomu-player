@@ -32,3 +32,13 @@ MediaStore and user-granted folder browsing, hidden-file scans, list/grid sortin
 Kotlin, AndroidX Media3, API 26+, Gradle 8.13, JDK 17, Android SDK 36. GitHub Actions compiles and publishes signed release APK/AAB when the four signing secrets are configured; otherwise a development APK is produced. Check the build result before installing.
 
 See [privacy](PRIVACY.md) and [GitHub Actions](https://github.com/bikram8538/chomu-player/actions).
+
+
+## Compact library and hidden folders
+
+The home page uses a single horizontally scrollable row of icon-labelled shortcuts, an expandable search icon and denser glass-style list rows. Search, browsing, playlists and playback continue to work without network access.
+
+To include dot-prefixed folders and `.nomedia` videos automatically on Android 11+, enable **Settings → List → Show hidden folders**, then approve **All files access** in Android settings once. Chomu recursively scans accessible shared internal/removable storage; it does not ask you to select every folder. The scan is bounded for performance. Android still prevents access to certain protected paths, including other apps' private data and `Android/data` or `Android/obb`. Existing Android folder-picker access remains as a fallback.
+
+**Distribution:** `MANAGE_EXTERNAL_STORAGE` is a highly restricted permission under Google Play policies. This GitHub-distributed APK implements it for user-approved broad media scanning. Before publishing through Google Play, evaluate whether this use qualifies, remove/restrict the permission if not approved, and retain MediaStore/Storage Access Framework alternatives. Do not assume it is Play Store compliant merely because it compiles.
+

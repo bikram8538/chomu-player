@@ -22,6 +22,8 @@ import android.util.Size
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
+import android.content.Context
 import android.widget.*
 import java.util.concurrent.Executors
 
@@ -49,54 +51,83 @@ class MainActivity : Activity() {
     private lateinit var accessButton: Button
     private lateinit var scanFolderButton: Button
     private var generation = 0
+    private var lastScanTime = 0L
+    private var lastScanConfig = ""
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         folder = state?.getString("folder")
         tab = state?.getString("tab") ?: "library"
         val root = column().apply { background = backdrop() }
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(12), dp(16), dp(12)) }
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12),dp(6),dp(12),dp(4)) }
         val brand = column().apply {
-            addView(text("CHOMU", 27, accent, true).apply { letterSpacing = .14f })
-            addView(text("YOUR OFFLINE CINEMA", 10, muted, true).apply { letterSpacing = .12f })
+            addView(text("CHOMU", 21, accent, true).apply { letterSpacing = .12f })
+            addView(text("OFFLINE PLAYER", 9, muted, true).apply { letterSpacing = .08f })
         }
-        top.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(glassButton("View") { showViewOptions() }, LinearLayout.LayoutParams(-2, dp(46)).apply { marginEnd = dp(8) })
-        top.addView(glassButton("Settings") { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }, LinearLayout.LayoutParams(-2, dp(46)))
+        top.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
+        val searchRow=column().apply { setPadding(dp(12),dp(2),dp(12),dp(4)); visibility=View.GONE }
+        val search=EditText(this).apply {
+            hint="Search videos or folders"; setSingleLine(true); textSize=15f
+            setTextColor(Color.WHITE);setHintTextColor(muted)
+            background=glass(); setPadding(dp(14),dp(7),dp(14),dp(7))
+        }
+        searchRow.addView(search,LinearLayout.LayoutParams(-1,dp(43)))
+        top.addView(iconButton(android.R.drawable.ic_menu_search,"Search") {
+            searchRow.visibility=if(searchRow.visibility==View.VISIBLE)View.GONE else View.VISIBLE
+            if(searchRow.visibility==View.VISIBLE){
+                search.requestFocus()
+                search.post { (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(search,InputMethodManager.SHOW_IMPLICIT) }
+            } else {
+                search.setText("")
+                (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken,0)
+            }
+        },LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(4)})
+        top.addView(iconButton(android.R.drawable.ic_menu_sort_by_size,"View and sort") {showViewOptions()},
+            LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(4)})
+        top.addView(iconButton(android.R.drawable.ic_menu_preferences,"Settings") {
+            startActivity(Intent(this@MainActivity,SettingsActivity::class.java))
+        },LinearLayout.LayoutParams(dp(40),dp(40)))
         root.addView(top)
-        val search = EditText(this).apply {
-            hint = "Search videos and folders"; setSingleLine(true); setTextColor(Color.WHITE); setHintTextColor(muted)
-            background = glass(); setPadding(dp(16), dp(10), dp(16), dp(10))
+        root.addView(searchRow)
+        val shortcuts=LinearLayout(this).apply {gravity=Gravity.CENTER_VERTICAL;setPadding(dp(10),0,dp(10),dp(3))}
+        fun nav(label:String, symbol:String, action:()->Unit) {
+            val active=(label=="Library"&&tab=="library")||(label=="Recent"&&tab=="recent")||(label=="Saved"&&tab=="favorites")
+            val view=text(symbol+"  "+label,12,if(active) Color.WHITE else muted,active).apply {
+                gravity=Gravity.CENTER; background=glass(radius=12); minHeight=dp(36)
+                setPadding(dp(12),dp(5),dp(12),dp(5))
+                contentDescription=label; setOnClickListener {action()}
+            }
+            shortcuts.addView(view,LinearLayout.LayoutParams(-2,dp(38)).apply {marginEnd=dp(6)})
         }
-        root.addView(search, LinearLayout.LayoutParams(-1, dp(49)).apply { setMargins(dp(16), 0, dp(16), dp(12)) })
-        val tabs = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }
-        fun tabButton(label: String, key: String) {
-            tabs.addView(glassButton(label) { tab = key; folder = null; render() }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(6) })
+        nav("Library","▤"){tab="library";folder=null;render()}
+        nav("Recent","◷"){tab="recent";folder=null;render()}
+        nav("Saved","☆"){tab="favorites";folder=null;render()}
+        nav("Playlists","≡"){startActivity(Intent(this@MainActivity,PlaylistsActivity::class.java))}
+        nav("Manager","▥"){startActivity(Intent(this@MainActivity,FolderBrowserActivity::class.java))}
+        nav("Open","＋"){pickFile()}
+        nav("Refresh","↻"){loadVideos()}
+        root.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled=false; addView(shortcuts)
+        },LinearLayout.LayoutParams(-1,dp(42)))
+        val titleLine=LinearLayout(this).apply {gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(4),dp(14),dp(3))}
+        heading=text("Videos",17,bold=true).apply {
+            setOnClickListener {folder=null;tab="library";render()}
         }
-        tabButton("Library","library"); tabButton("Recent","recent"); tabButton("Favorites","favorites")
-        tabs.addView(glassButton("+ File") { pickFile() }, LinearLayout.LayoutParams(0, dp(44), 1f))
-        root.addView(tabs)
-        val tools=LinearLayout(this).apply { setPadding(dp(16),0,dp(16),dp(10)) }
-        tools.addView(glassButton("Playlists") { startActivity(Intent(this@MainActivity,PlaylistsActivity::class.java)) },LinearLayout.LayoutParams(0,dp(44),1f).apply { marginEnd=dp(8) })
-        tools.addView(glassButton("Media Manager") { startActivity(Intent(this@MainActivity,FolderBrowserActivity::class.java)) },LinearLayout.LayoutParams(0,dp(44),1f).apply { marginEnd=dp(8) })
-        tools.addView(glassButton("Refresh") { loadVideos() },LinearLayout.LayoutParams(0,dp(44),1f))
-        root.addView(tools)
-        heading = text("Videos", 23, bold = true).apply {
-            setPadding(dp(18), dp(10), dp(18), dp(4)); setOnClickListener { folder = null; tab = "library"; render() }
-        }
-        status = text("", 13, muted).apply { setPadding(dp(18), 0, dp(18), dp(10)) }
-        root.addView(heading); root.addView(status)
-        continueButton = glassButton("Continue watching") {
-            videos.maxByOrNull { recent(it) }?.takeIf { recent(it) > 0L }?.let { play(it.uri,it.name,listOf(it)) }
-        }
-        root.addView(continueButton, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
-        accessButton = glassButton("Allow / change video access") { requestAccess() }
-        root.addView(accessButton, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
-        scanFolderButton=glassButton("Choose a folder for hidden videos") { pickScanFolder() }
-        root.addView(scanFolderButton,LinearLayout.LayoutParams(-1,dp(48)).apply{setMargins(dp(16),0,dp(16),dp(10))})
+        status=text("",11,muted).apply {gravity=Gravity.END;setPadding(dp(8),0,0,0)}
+        titleLine.addView(heading,LinearLayout.LayoutParams(0,-2,1f))
+        titleLine.addView(status,LinearLayout.LayoutParams(-2,-2))
+        root.addView(titleLine)
+        continueButton=glassButton("▶  Continue") {
+            videos.maxByOrNull {recent(it)}?.takeIf {recent(it)>0L}?.let {play(it.uri,it.name,listOf(it))}
+        }.apply {textSize=12f;minHeight=0;setPadding(dp(8),0,dp(8),0)}
+        root.addView(continueButton,LinearLayout.LayoutParams(-1,dp(36)).apply {setMargins(dp(12),0,dp(12),dp(3))})
+        accessButton=glassButton("Allow video access") {requestAccess()}
+        root.addView(accessButton,LinearLayout.LayoutParams(-1,dp(38)).apply {setMargins(dp(12),0,dp(12),dp(3))})
+        scanFolderButton=glassButton("Allow automatic hidden-folder scan") {DeviceVideoScanner.prompt(this)}
+        root.addView(scanFolderButton,LinearLayout.LayoutParams(-1,dp(38)).apply {setMargins(dp(12),0,dp(12),dp(3))})
         grid = GridView(this).apply {
-            numColumns = 1; verticalSpacing = dp(8); horizontalSpacing = dp(8); stretchMode = GridView.STRETCH_COLUMN_WIDTH
-            setPadding(dp(16), dp(3), dp(16), dp(16)); clipToPadding = false
+            numColumns = 1; verticalSpacing = dp(3); horizontalSpacing = dp(5); stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            setPadding(dp(9), dp(2), dp(9), dp(9)); clipToPadding = false
             selector = android.graphics.drawable.ColorDrawable(0x22FFFFFF)
         }
         adapter = object : BaseAdapter() {
@@ -133,6 +164,14 @@ class MainActivity : Activity() {
         Build.VERSION.SDK_INT >= 33 -> checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
         else -> checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
+    private fun iconButton(iconId:Int, label:String, click:()->Unit):ImageButton =
+        ImageButton(this).apply {
+            setImageResource(iconId)
+            imageTintList=android.content.res.ColorStateList.valueOf(Color.WHITE)
+            background=glass(radius=12); scaleType=ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            contentDescription=label; tooltipText=label; setOnClickListener {click()}
+        }
     private fun requestAccess() {
         val permissions = when {
             Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
@@ -144,7 +183,13 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults); if (requestCode == 11) loadVideos()
     }
-    override fun onResume() { super.onResume(); if (::grid.isInitialized) loadVideos() }
+    override fun onResume() {
+        super.onResume()
+        if(!::grid.isInitialized) return
+        val state=prefs.getBoolean("showHidden",false).toString()+":"+DeviceVideoScanner.hasBroadAccess()+":"+hasPermission()
+        if(state!=lastScanConfig || System.currentTimeMillis()-lastScanTime>60000L) loadVideos()
+        else render()
+    }
     private fun pickScanFolder() {
         try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             putExtra(Intent.EXTRA_LOCAL_ONLY,true)
@@ -156,11 +201,14 @@ class MainActivity : Activity() {
         val showHidden=prefs.getBoolean("showHidden",false)
         val mediaAccess=hasPermission()
         val trees=LocalFolderScanner.granted(this)
-        if(!mediaAccess && trees.isEmpty()) {
+        val broad=DeviceVideoScanner.hasBroadAccess()
+        if(!mediaAccess && trees.isEmpty() && !broad) {
             videos=emptyList();render()
             if(showHidden) status.text="Choose a local folder to discover hidden or .nomedia videos."
             return
         }
+        lastScanTime=System.currentTimeMillis()
+        lastScanConfig=showHidden.toString()+":"+broad+":"+mediaAccess
         status.text="Scanning local folders…"
         scanner.execute {
             val indexed=linkedMapOf<String,Video>()
@@ -200,11 +248,21 @@ class MainActivity : Activity() {
                     }
                 }catch(_:Exception){mediaFailed=true}
             }
-            val treeData=LocalFolderScanner.scan(this,showHidden)
+            val full=if(broad && showHidden) DeviceVideoScanner.scan(this)
+                else DeviceVideoScanner.Result(emptyList(),0,false,0)
+            val treeData=if(!broad || !showHidden) LocalFolderScanner.scan(this,showHidden)
+                else LocalFolderScanner.ScanResult(emptyList(),0,0,emptySet(),false)
             if(!showHidden && treeData.suppressedFolders.isNotEmpty()) {
                 val blocked=treeData.suppressedFolders
                 indexed.entries.removeAll { (_,video) ->
                     blocked.any { key->video.folderKey==key || video.folderKey.startsWith(key+"/") }
+                }
+            }
+            var fromDevice=0
+            full.clips.forEach { v ->
+                if(!indexed.containsKey(v.canonical)) {
+                    indexed[v.canonical]=Video(v.uri,v.name,v.folder,v.group,0L,v.bytes,v.modified,0,0,"video/*")
+                    fromDevice++
                 }
             }
             var fromFolders=0
@@ -222,11 +280,13 @@ class MainActivity : Activity() {
                     render()
                     val notes=mutableListOf<String>()
                     if(showHidden) {
-                        if(trees.isEmpty()) notes.add("Choose a folder to scan .nomedia/hidden files")
-                        else notes.add(fromFolders.toString()+" files found outside media index")
+                        if(broad) notes.add("$fromDevice hidden or unindexed videos found")
+                        else if(trees.isEmpty()) notes.add("Allow all files access for hidden folders")
+                        else notes.add(fromFolders.toString()+" videos outside media index")
                     }
                     if(mediaFailed || treeData.errorFolders>0) notes.add("Some folders could not be scanned")
-                    if(treeData.limitReached) notes.add("Scan limit reached; select a smaller folder")
+                    if(treeData.limitReached || full.limited) notes.add("Scan limit reached")
+                    if(full.inaccessible>0) notes.add("Some protected folders skipped")
                     if(notes.isNotEmpty()) status.text=notes.joinToString(" • ")
                 }
             }
@@ -265,12 +325,9 @@ class MainActivity : Activity() {
         queue = if(tab == "recent") filtered.sortedByDescending { recent(it) } else sortedVideos(filtered)
         val folderName = videos.firstOrNull { it.folderKey == folder }?.folder
         heading.text = when { folderName != null -> "‹  " + folderName; tab=="recent" -> "Recent"; tab=="favorites" -> "Favorites"; else -> "Videos" }
-        status.text = "${queue.size} local video${if (queue.size==1) "" else "s"} • Offline"
-        accessButton.visibility = if (!hasPermission() || (Build.VERSION.SDK_INT>=34 && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)!=PackageManager.PERMISSION_GRANTED)) View.VISIBLE else View.GONE
-        val folders=LocalFolderScanner.granted(this)
-        val enabled=prefs.getBoolean("showHidden",false)
-        scanFolderButton.visibility=if(enabled || folders.isNotEmpty()) View.VISIBLE else View.GONE
-        scanFolderButton.text=if(folders.isEmpty()) "Choose a folder for hidden videos" else "Add another local scan folder ("+folders.size+")"
+        status.text = "${queue.size} videos"
+        accessButton.visibility=if(!hasPermission()&&!DeviceVideoScanner.hasBroadAccess()) View.VISIBLE else View.GONE
+        scanFolderButton.visibility=if(prefs.getBoolean("showHidden",false) && !DeviceVideoScanner.hasBroadAccess()) View.VISIBLE else View.GONE
         continueButton.visibility = if(prefs.getBoolean("continue",true) && videos.any { recent(it)>0 }) View.VISIBLE else View.GONE
         val groups = queue.groupBy { it.folderKey }
         entries = when {
@@ -280,7 +337,7 @@ class MainActivity : Activity() {
                 groups.flatMap { (key,items) -> listOf(Entry(items.first().folder,"${items.size} videos",folderKey=key,section=true)) + items.map { toEntry(it) } }
             else -> queue.map { toEntry(it) }
         }
-        if (entries.isEmpty()) status.text = if(prefs.getBoolean("showHidden",false)) "No matching videos • Choose a folder containing hidden videos" else "No matching local videos • Use + File to open a file"
+        if(entries.isEmpty()) status.text="No matching videos"
         adapter.notifyDataSetChanged()
     }
     private fun toEntry(v: Video): Entry {
@@ -299,25 +356,25 @@ class MainActivity : Activity() {
         val compact = grid.numColumns==1
         val row = LinearLayout(this).apply {
             orientation = if(compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL; background = glass(); setPadding(dp(10),dp(10),dp(10),dp(10))
-            minimumHeight = dp(if(e.section)54 else 82)
+            gravity = Gravity.CENTER_VERTICAL; background = glass(radius=12); setPadding(dp(7),dp(5),dp(7),dp(5))
+            minimumHeight = dp(if(e.section)38 else 58)
         }
         val v = e.video
         if(v!=null && prefs.getBoolean("thumbnails",true)) {
             val image = ImageView(this).apply { scaleType=ImageView.ScaleType.CENTER_CROP; background=glass(radius=10); clipToOutline=true; contentDescription="Video thumbnail"; setImageResource(R.drawable.ic_chomu) }
-            row.addView(image, if(compact) LinearLayout.LayoutParams(dp(104),dp(66)).apply { marginEnd=dp(12) } else LinearLayout.LayoutParams(-1,dp(106)).apply { bottomMargin=dp(10) })
+            row.addView(image, if(compact) LinearLayout.LayoutParams(dp(86),dp(52)).apply { marginEnd=dp(9) } else LinearLayout.LayoutParams(-1,dp(86)).apply { bottomMargin=dp(5) })
             showThumbnail(v,image)
         } else {
-            row.addView(text(if(v==null) "▱" else "▶",28,accent,true).apply { gravity=Gravity.CENTER },if(compact) LinearLayout.LayoutParams(dp(52),dp(50)) else LinearLayout.LayoutParams(-1,dp(70)))
+            row.addView(text(if(v==null) "▱" else "▶",28,accent,true).apply { gravity=Gravity.CENTER },if(compact) LinearLayout.LayoutParams(dp(44),dp(44)) else LinearLayout.LayoutParams(-1,dp(58)))
         }
         val labels=column().apply {
-            addView(text(e.title,15,bold=true).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
-            if(e.detail.isNotBlank()) addView(text(e.detail,12,muted).apply { maxLines=2; setPadding(0,dp(5),0,0) })
+            addView(text(e.title,13,bold=true).apply { maxLines=2; ellipsize=TextUtils.TruncateAt.END })
+            if(e.detail.isNotBlank()) addView(text(e.detail,11,muted).apply { maxLines=2; setPadding(0,dp(5),0,0) })
         }
         row.addView(labels,if(compact) LinearLayout.LayoutParams(0,-2,1f) else LinearLayout.LayoutParams(-1,-2))
-        if(v!=null && compact) row.addView(text("⋮",25,muted).apply {
+        if(v!=null && compact) row.addView(text("⋮",22,muted).apply {
             gravity=Gravity.CENTER; contentDescription="Video options"; isClickable=true; setOnClickListener { showVideoMenu(v) }
-        },LinearLayout.LayoutParams(dp(38),dp(52)))
+        },LinearLayout.LayoutParams(dp(32),dp(44)))
         return row
     }
     private fun showThumbnail(v: Video, image: ImageView) {
@@ -326,12 +383,18 @@ class MainActivity : Activity() {
         cache.get(key)?.let { image.setImageBitmap(it); return }
         thumbnails.execute {
             val bitmap = try {
-                if(Build.VERSION.SDK_INT>=29) contentResolver.loadThumbnail(v.uri,Size(320,200),null)
+                if(Build.VERSION.SDK_INT>=29 && v.uri.scheme=="content")
+                    contentResolver.loadThumbnail(v.uri,Size(260,156),null)
                 else {
                     val retriever=MediaMetadataRetriever()
                     try {
-                        retriever.setDataSource(this,v.uri)
-                        retriever.getFrameAtTime(0)?.let { b -> val scaled=Bitmap.createScaledBitmap(b,320,200,true); if(scaled!==b) b.recycle(); scaled }
+                        if(v.uri.scheme=="file") retriever.setDataSource(v.uri.path)
+                        else retriever.setDataSource(this,v.uri)
+                        retriever.getFrameAtTime(0)?.let { b ->
+                            val scaled=Bitmap.createScaledBitmap(b,260,156,true)
+                            if(scaled!==b) b.recycle()
+                            scaled
+                        }
                     } finally { retriever.release() }
                 }
             } catch (_:Exception) { null }

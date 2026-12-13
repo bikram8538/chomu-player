@@ -43,7 +43,7 @@ class EditorActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        source = intent.data?.takeIf { it.scheme == "content" } ?: run { finish();return }
+        source = intent.data?.takeIf { it.scheme == "content" || it.scheme == "file" } ?: run { finish();return }
         length = intent.getLongExtra("duration",0L).coerceAtLeast(0)
         at = intent.getLongExtra("position",0L).coerceIn(0L,length.coerceAtLeast(1L))
         from = state?.getLong("from") ?: 0L

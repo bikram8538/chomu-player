@@ -36,7 +36,10 @@ class SettingsActivity : Activity() {
     }
     private fun flag(name: String, detail: String, key: String, default: Boolean = true) {
         val row = column().apply { background = glass(); setPadding(dp(14), dp(8), dp(14), dp(12)) }
-        row.addView(Switch(this).apply { text = name; textSize = 16f; setTextColor(Color.WHITE); isChecked = prefs.getBoolean(key, default); setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() } })
+        row.addView(Switch(this).apply { text = name; textSize = 16f; setTextColor(Color.WHITE); isChecked = prefs.getBoolean(key, default); setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(key, checked).apply()
+            if(key=="showHidden" && checked && !DeviceVideoScanner.hasBroadAccess()) DeviceVideoScanner.prompt(this@SettingsActivity)
+        } })
         if (detail.isNotBlank()) row.addView(text(detail, 13, muted))
         rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
     }
@@ -70,11 +73,12 @@ class SettingsActivity : Activity() {
                 flag("Show file extension", "", "fieldExtension")
                 choice("New video indicator", "newDays", arrayOf("0","1","3","7","30"), "3", arrayOf("Off","1 day","3 days","7 days","30 days"))
                 section("Scan")
-                flag("Show hidden files","Include dot-prefixed files, hidden folders and videos under .nomedia in the main library when folder access is granted.","showHidden",false)
-                item("Choose folders to scan", "Grant access to a local video folder. Android does not expose every hidden file through its normal video index.") { pickScanFolder() }
+                flag("Show hidden folders","Include hidden and .nomedia videos automatically when all-files permission is granted.","showHidden",false)
+                item("Automatic hidden video access", if(DeviceVideoScanner.hasBroadAccess()) "Allowed • scans shared storage automatically" else "Requires one-time Android All files access permission") { DeviceVideoScanner.prompt(this) }
+                item("Additional folder access (optional)", "For folders inaccessible to broad scanning, use Android folder picker.") { pickScanFolder() }
                 val scanFolders = LocalFolderScanner.registered(this)
                 item("Manage scan folders", if (scanFolders.isEmpty()) "No folders selected" else "${scanFolders.size} selected") { manageScanFolders() }
-                item("Media source", "Android MediaStore; only files accessible to Chomu. Android-indexed .nomedia and hidden file restrictions apply.") { AlertDialog.Builder(this).setMessage("Use Open file in the library to select a video outside the indexed library. Chomu does not request unrestricted storage access.").setPositiveButton("OK", null).show() }
+                item("Storage limitations", "Android/data, Android/obb and restricted system/private folders remain protected.") { AlertDialog.Builder(this).setMessage("The optional All files access permission lets Chomu scan accessible shared storage, including hidden and .nomedia folders, without selecting each folder separately. Android still protects some folders and this permission may not be allowed for a Play Store release.").setPositiveButton("OK",null).show() }
                 item("File extensions", prefs.getString("extensions", "")?.ifBlank { "All indexed video types" } ?: "All indexed video types") {
                     val input = EditText(this).apply { setSingleLine(true); hint = "mp4, mkv, webm"; setText(prefs.getString("extensions", "")) }
                     AlertDialog.Builder(this).setTitle("Included extensions").setMessage("Separate extensions with commas. Leave blank for all.").setView(input).setPositiveButton("Save") { _, _ -> prefs.edit().putString("extensions", input.text.toString()).apply(); show(page) }.setNegativeButton("Cancel", null).show()
