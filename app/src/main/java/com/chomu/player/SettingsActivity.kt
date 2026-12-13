@@ -70,7 +70,10 @@ class SettingsActivity : Activity() {
                 flag("Show file extension", "", "fieldExtension")
                 choice("New video indicator", "newDays", arrayOf("0","1","3","7","30"), "3", arrayOf("Off","1 day","3 days","7 days","30 days"))
                 section("Scan")
-                flag("Show hidden files","In manually selected Media Manager folders","showHidden",false)
+                flag("Show hidden files","Include dot-prefixed files, hidden folders and videos under .nomedia in the main library when folder access is granted.","showHidden",false)
+                item("Choose folders to scan", "Grant access to a local video folder. Android does not expose every hidden file through its normal video index.") { pickScanFolder() }
+                val scanFolders = LocalFolderScanner.registered(this)
+                item("Manage scan folders", if (scanFolders.isEmpty()) "No folders selected" else "${scanFolders.size} selected") { manageScanFolders() }
                 item("Media source", "Android MediaStore; only files accessible to Chomu. Android-indexed .nomedia and hidden file restrictions apply.") { AlertDialog.Builder(this).setMessage("Use Open file in the library to select a video outside the indexed library. Chomu does not request unrestricted storage access.").setPositiveButton("OK", null).show() }
                 item("File extensions", prefs.getString("extensions", "")?.ifBlank { "All indexed video types" } ?: "All indexed video types") {
                     val input = EditText(this).apply { setSingleLine(true); hint = "mp4, mkv, webm"; setText(prefs.getString("extensions", "")) }
@@ -192,7 +195,15 @@ class SettingsActivity : Activity() {
     @Deprecated("Document picker compatibility")
     override fun onActivityResult(request:Int,result:Int,data:Intent?) {
         super.onActivityResult(request,result,data)
-        if(result!=RESULT_OK || request !in listOf(81,82)) return
+        if(result!=RESULT_OK || request !in listOf(81,82,83)) return
+        if(request==83) {
+            val uri=data?.data?.takeIf { it.scheme=="content" } ?: return
+            if(LocalFolderScanner.add(this,uri)) {
+                Toast.makeText(this,"Folder added. Library will rescan when opened.",Toast.LENGTH_LONG).show()
+                show(page)
+            } else Toast.makeText(this,"Could not retain access to that folder.",Toast.LENGTH_LONG).show()
+            return
+        }
         val uri=data?.data?.takeIf {it.scheme=="content"} ?: return
         if(request==81) {
             val json=JSONObject().put("format","chomu-settings").put("version",1)
@@ -255,6 +266,36 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun pickScanFolder() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            },83)
+        } catch (_: Exception) {
+            Toast.makeText(this,"Android could not open a local folder picker",Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun manageScanFolders() {
+        val folders=LocalFolderScanner.registered(this)
+        if(folders.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("No scan folders").setMessage("Tap Choose folders to scan. Select the local folder containing your hidden videos, then grant access.").setPositiveButton("Choose folder"){_,_->pickScanFolder()}.setNegativeButton("Cancel",null).show()
+            return
+        }
+        val labels=folders.map { uri ->
+            val readable=try { android.provider.DocumentsContract.getTreeDocumentId(uri).substringAfterLast(':') }
+                catch(_:Exception){ uri.lastPathSegment ?: "Folder" }
+            readable.ifBlank { "Selected folder" } + if(LocalFolderScanner.hasGrant(this,uri)) "" else " (permission unavailable)"
+        }
+        AlertDialog.Builder(this).setTitle("Scan folders • tap to remove").setItems(labels.toTypedArray()) { _,i ->
+            AlertDialog.Builder(this).setTitle("Remove scan folder?")
+                .setMessage("This removes the folder from Chomu's video library scan. It does not delete any media.")
+                .setPositiveButton("Remove"){_,_->
+                    LocalFolderScanner.remove(this,folders[i])
+                    show(page)
+                }.setNegativeButton("Cancel",null).show()
+        }.setPositiveButton("Add folder"){_,_->pickScanFolder()}.setNegativeButton("Close",null).show()
+    }
     private fun speedEditor(current: Float, longPress: Boolean = false) {
         val bar=SeekBar(this).apply { max=375; progress=(current*100).toInt().coerceIn(25,400)-25 }
         val label=text("${current}×",16)

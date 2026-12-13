@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var continueButton: Button
     private lateinit var accessButton: Button
+    private lateinit var scanFolderButton: Button
     private var generation = 0
 
     override fun onCreate(state: Bundle?) {
@@ -91,6 +92,8 @@ class MainActivity : Activity() {
         root.addView(continueButton, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
         accessButton = glassButton("Allow / change video access") { requestAccess() }
         root.addView(accessButton, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), 0, dp(16), dp(10)) })
+        scanFolderButton=glassButton("Choose a folder for hidden videos") { pickScanFolder() }
+        root.addView(scanFolderButton,LinearLayout.LayoutParams(-1,dp(48)).apply{setMargins(dp(16),0,dp(16),dp(10))})
         grid = GridView(this).apply {
             numColumns = 1; verticalSpacing = dp(8); horizontalSpacing = dp(8); stretchMode = GridView.STRETCH_COLUMN_WIDTH
             setPadding(dp(16), dp(3), dp(16), dp(16)); clipToPadding = false
@@ -141,32 +144,89 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults); if (requestCode == 11) loadVideos()
     }
     override fun onResume() { super.onResume(); if (::grid.isInitialized) loadVideos() }
+    private fun pickScanFolder() {
+        try { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            putExtra(Intent.EXTRA_LOCAL_ONLY,true)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }, 14) } catch (_:Exception) {Toast.makeText(this,"Folder picker unavailable",Toast.LENGTH_LONG).show()}
+    }
     private fun loadVideos() {
-        val current = ++generation
-        if (!hasPermission()) { videos = emptyList(); render(); return }
-        status.text = "Scanning local videos…"
+        val current=++generation
+        val showHidden=prefs.getBoolean("showHidden",false)
+        val mediaAccess=hasPermission()
+        val trees=LocalFolderScanner.granted(this)
+        if(!mediaAccess && trees.isEmpty()) {
+            videos=emptyList();render()
+            if(showHidden) status.text="Choose a local folder to discover hidden or .nomedia videos."
+            return
+        }
+        status.text="Scanning local folders…"
         scanner.execute {
-            val found = mutableListOf<Video>()
-            val base = if (Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            val columns = mutableListOf(MediaStore.Video.Media._ID,MediaStore.Video.Media.DISPLAY_NAME,MediaStore.Video.Media.BUCKET_DISPLAY_NAME,MediaStore.Video.Media.BUCKET_ID,MediaStore.Video.Media.DURATION,MediaStore.Video.Media.SIZE,MediaStore.Video.Media.DATE_MODIFIED,MediaStore.Video.Media.WIDTH,MediaStore.Video.Media.HEIGHT,MediaStore.Video.Media.MIME_TYPE)
-            if (Build.VERSION.SDK_INT >= 29) { columns.add(MediaStore.MediaColumns.RELATIVE_PATH); columns.add(MediaStore.MediaColumns.VOLUME_NAME) }
-            var failed = false
-            try {
-                contentResolver.query(base,columns.toTypedArray(),null,null,null)?.use { c ->
-                    while(c.moveToNext()) {
-                        val label = c.getString(2) ?: "Other"
-                        val volume = if (Build.VERSION.SDK_INT >= 29) c.getString(11) else null
-                        val itemBase = if (Build.VERSION.SDK_INT >= 29 && !volume.isNullOrBlank()) MediaStore.Video.Media.getContentUri(volume) else base
-                        val location = if (Build.VERSION.SDK_INT >= 29) c.getString(10) ?: label else label
-                        val key = (volume ?: "") + ":" + (c.getString(3) ?: location) + ":" + location
-                        found.add(Video(ContentUris.withAppendedId(itemBase,c.getLong(0)),c.getString(1) ?: "Video",label,key,c.getLong(4),c.getLong(5),c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9) ?: "video"))
-                    }
+            val indexed=linkedMapOf<String,Video>()
+            var mediaFailed=false
+            if(mediaAccess) {
+                val base=if(Build.VERSION.SDK_INT>=29) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                    else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                val columns=mutableListOf(
+                    MediaStore.Video.Media._ID,MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.BUCKET_DISPLAY_NAME,MediaStore.Video.Media.BUCKET_ID,
+                    MediaStore.Video.Media.DURATION,MediaStore.Video.Media.SIZE,
+                    MediaStore.Video.Media.DATE_MODIFIED,MediaStore.Video.Media.WIDTH,
+                    MediaStore.Video.Media.HEIGHT,MediaStore.Video.Media.MIME_TYPE
+                )
+                if(Build.VERSION.SDK_INT>=29) {
+                    columns.add(MediaStore.MediaColumns.RELATIVE_PATH)
+                    columns.add(MediaStore.MediaColumns.VOLUME_NAME)
                 }
-            } catch (_: Exception) { failed = true }
+                try {
+                    contentResolver.query(base,columns.toTypedArray(),null,null,null)?.use { c ->
+                        while(c.moveToNext()) {
+                            val name=c.getString(1) ?: "Video"
+                            val folderName=c.getString(2) ?: "Other"
+                            val relative=if(Build.VERSION.SDK_INT>=29) c.getString(10) else null
+                            val volume=if(Build.VERSION.SDK_INT>=29) c.getString(11) else null
+                            if(!showHidden && LocalFolderScanner.pathHasHiddenSegment(relative ?: "",name)) continue
+                            val itemBase=if(Build.VERSION.SDK_INT>=29 && !volume.isNullOrEmpty())
+                                MediaStore.Video.Media.getContentUri(volume) else base
+                            val fileUri=ContentUris.withAppendedId(itemBase,c.getLong(0))
+                            val fallback=(volume ?: "")+":"+(c.getString(3) ?: (relative ?: folderName))
+                            val group=LocalFolderScanner.mediaFolderKey(volume,relative) ?: fallback
+                            val video=Video(fileUri,name,folderName,group,c.getLong(4),c.getLong(5),
+                                c.getLong(6),c.getInt(7),c.getInt(8),c.getString(9) ?: "video")
+                            val key=LocalFolderScanner.mediaCanonical(volume,relative,name) ?: "media:"+fileUri
+                            indexed[key]=video
+                        }
+                    }
+                }catch(_:Exception){mediaFailed=true}
+            }
+            val treeData=LocalFolderScanner.scan(this,showHidden)
+            if(!showHidden && treeData.suppressedFolders.isNotEmpty()) {
+                val blocked=treeData.suppressedFolders
+                indexed.entries.removeAll { (_,video) ->
+                    blocked.any { key->video.folderKey==key || video.folderKey.startsWith(key+"/") }
+                }
+            }
+            var fromFolders=0
+            treeData.files.forEach { video ->
+                val key=video.canonicalKey ?: "saf:"+video.uri
+                if(!indexed.containsKey(key)) {
+                    indexed[key]=Video(video.uri,video.name,video.folder,video.folderKey,
+                        video.duration,video.size,video.modifiedSeconds,video.width,video.height,video.mime)
+                    fromFolders++
+                }
+            }
             runOnUiThread {
-                if (!isDestroyed && !isFinishing && current == generation) {
-                    videos = found; render()
-                    if (failed) status.text = "Unable to scan some local files. You can still open a file."
+                if(!isDestroyed && !isFinishing && current==generation) {
+                    videos=indexed.values.toList()
+                    render()
+                    val notes=mutableListOf<String>()
+                    if(showHidden) {
+                        if(trees.isEmpty()) notes.add("Choose a folder to scan .nomedia/hidden files")
+                        else notes.add(fromFolders.toString()+" files found outside media index")
+                    }
+                    if(mediaFailed || treeData.errorFolders>0) notes.add("Some folders could not be scanned")
+                    if(treeData.limitReached) notes.add("Scan limit reached; select a smaller folder")
+                    if(notes.isNotEmpty()) status.text=notes.joinToString(" • ")
                 }
             }
         }
@@ -206,6 +266,10 @@ class MainActivity : Activity() {
         heading.text = when { folderName != null -> "‹  " + folderName; tab=="recent" -> "Recent"; tab=="favorites" -> "Favorites"; else -> "Videos" }
         status.text = "${queue.size} local video${if (queue.size==1) "" else "s"} • Offline"
         accessButton.visibility = if (!hasPermission() || (Build.VERSION.SDK_INT>=34 && checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO)!=PackageManager.PERMISSION_GRANTED)) View.VISIBLE else View.GONE
+        val folders=LocalFolderScanner.granted(this)
+        val enabled=prefs.getBoolean("showHidden",false)
+        scanFolderButton.visibility=if(enabled || folders.isNotEmpty()) View.VISIBLE else View.GONE
+        scanFolderButton.text=if(folders.isEmpty()) "Choose a folder for hidden videos" else "Add another local scan folder ("+folders.size+")"
         continueButton.visibility = if(prefs.getBoolean("continue",true) && videos.any { recent(it)>0 }) View.VISIBLE else View.GONE
         val groups = queue.groupBy { it.folderKey }
         entries = when {
@@ -215,7 +279,7 @@ class MainActivity : Activity() {
                 groups.flatMap { (key,items) -> listOf(Entry(items.first().folder,"${items.size} videos",folderKey=key,section=true)) + items.map { toEntry(it) } }
             else -> queue.map { toEntry(it) }
         }
-        if (entries.isEmpty() && hasPermission()) status.text = "No matching local videos • Use + File to open a file"
+        if (entries.isEmpty()) status.text = if(prefs.getBoolean("showHidden",false)) "No matching videos • Choose a folder containing hidden videos" else "No matching local videos • Use + File to open a file"
         adapter.notifyDataSetChanged()
     }
     private fun toEntry(v: Video): Entry {
@@ -311,6 +375,12 @@ class MainActivity : Activity() {
     private fun nameOf(uri: Uri):String = try { contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { if(it.moveToFirst()) it.getString(0) else null } ?: "Video" } catch (_:Exception) { "Video" }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode==14 && resultCode==RESULT_OK) data?.data?.takeIf { it.scheme=="content" }?.let { uri ->
+            if(LocalFolderScanner.add(this,uri)) {
+                Toast.makeText(this,"Folder added to video library",Toast.LENGTH_SHORT).show()
+                loadVideos()
+            } else Toast.makeText(this,"Folder access not retained; choose a local folder",Toast.LENGTH_LONG).show()
+        }
         if(requestCode==12 && resultCode==RESULT_OK) data?.data?.takeIf { it.scheme=="content" }?.let { uri ->
             try { contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_:Exception) {}
             play(uri,nameOf(uri),emptyList())
