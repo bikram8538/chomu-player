@@ -82,6 +82,8 @@ class MainActivity : Activity() {
                 (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(search.windowToken,0)
             }
         },LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(4)})
+        top.addView(iconButton(android.R.drawable.ic_menu_rotate,"Check for updates") {GithubUpdater.check(this,true)},
+            LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(4)})
         top.addView(iconButton(android.R.drawable.ic_menu_sort_by_size,"View and sort") {showViewOptions()},
             LinearLayout.LayoutParams(dp(40),dp(40)).apply{marginEnd=dp(4)})
         top.addView(iconButton(android.R.drawable.ic_menu_preferences,"Settings") {
@@ -149,7 +151,6 @@ class MainActivity : Activity() {
             override fun afterTextChanged(s: Editable?) {}
         })
         setContentView(root); safeInsets(root)
-        GithubUpdater.check(this)
         render()
         handleViewIntent(intent)
         if (!hasPermission() && intent.action != Intent.ACTION_VIEW) requestAccess()
@@ -185,6 +186,7 @@ class MainActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
+        GithubUpdater.check(this)
         if(!::grid.isInitialized) return
         val state=prefs.getBoolean("showHidden",false).toString()+":"+DeviceVideoScanner.hasBroadAccess()+":"+hasPermission()
         if(state!=lastScanConfig || System.currentTimeMillis()-lastScanTime>60000L) loadVideos()

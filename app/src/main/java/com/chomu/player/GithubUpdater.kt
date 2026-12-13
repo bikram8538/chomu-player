@@ -10,14 +10,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Checks only public GitHub Releases; never sends local media or playback data. */
 internal object GithubUpdater {
     private const val API = "https://api.github.com/repos/bikram8538/chomu-player/releases/latest"
-    private const val MIN_INTERVAL_MS = 15L * 60L * 1000L
+    // Freshness interval for resumed app; manual checks ignore this guard.
+    private const val MIN_INTERVAL_MS = 2L * 60L * 1000L
     private const val MAX_JSON_BYTES = 256 * 1024
     private const val MAX_APK_BYTES = 200L * 1024L * 1024L
     private val serial = Executors.newSingleThreadExecutor()
+    private val checking = AtomicBoolean(false)
     private val tagPattern = Regex("^build-([0-9]{1,9})-([0-9]{1,4})$")
     private val shaPattern = Regex("^[a-fA-F0-9]{64}$")
 
@@ -39,6 +42,10 @@ internal object GithubUpdater {
         if (!manual && !prefs.getBoolean("checkUpdatesOnOpen", true)) return
         val now = System.currentTimeMillis()
         if (!manual && now - prefs.getLong("lastSuccessfulUpdateCheck", 0L) in 0 until MIN_INTERVAL_MS) return
+        if (!checking.compareAndSet(false, true)) {
+            if (manual) Toast.makeText(activity,"An update check is already running",Toast.LENGTH_SHORT).show()
+            return
+        }
         if (manual) Toast.makeText(activity, "Checking for updates…", Toast.LENGTH_SHORT).show()
         serial.execute {
             val result = runCatching { latest() }
@@ -63,6 +70,7 @@ internal object GithubUpdater {
                         .setPositiveButton("OK", null).show()
                 }
             }
+            checking.set(false)
         }
     }
 
