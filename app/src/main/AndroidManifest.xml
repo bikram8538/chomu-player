@@ -9,6 +9,7 @@
     <application android:label="Chomu Player" android:icon="@drawable/ic_chomu"
         android:theme="@style/Theme.Chomu" android:allowBackup="false" android:supportsRtl="true"
         android:usesCleartextTraffic="false">
+        <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".PlayerActivity" android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:supportsPictureInPicture="true" />

@@ -1,13 +1,23 @@
 <resources>
     <style name="Theme.Chomu" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#101722</item>
-        <item name="android:colorAccent">#45B9FF</item>
-        <item name="android:statusBarColor">#101722</item>
-        <item name="android:navigationBarColor">#101722</item>
+        <item name="android:windowBackground">#101010</item>
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:statusBarColor">#101010</item>
+        <item name="android:navigationBarColor">#080808</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:alertDialogTheme">@style/Theme.Chomu.Dialog</item>
+    </style>
+    <style name="Theme.Chomu.Dialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:windowBackground">@drawable/glass_dialog</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#CCCCCC</item>
+        <item name="android:windowMinWidthMajor">65%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
     </style>
 </resources>

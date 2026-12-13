@@ -64,6 +64,8 @@ class PlayerActivity : Activity() {
     private var resumeAt = 0L
     private var shouldPlay = true
     private var speed = 1f
+    private val config by lazy { options() }
+    private val skipMs get() = (config.getString("seekSeconds", "10")?.toLongOrNull() ?: 10L) * 1000L
     private var repeat = false
     private var shuffle = false
     private var pointA = -1L
@@ -112,7 +114,7 @@ class PlayerActivity : Activity() {
         inputQueue.forEachIndexed { i, uri -> if (Uri.parse(uri).scheme == "content") { queue.add(uri); names.add(inputNames.getOrNull(i) ?: "Video") } }
         if (!queue.contains(input.toString())) { queue = arrayListOf(input.toString()); names = arrayListOf(intent.getStringExtra("title") ?: "Video") }
         index = (state?.getInt("index") ?: queue.indexOf(input.toString())).coerceIn(0, queue.lastIndex)
-        resumeAt = state?.getLong("position") ?: prefs.getLong(positionKey(), 0L)
+        resumeAt = state?.getLong("position") ?: if (config.getBoolean("resume",true)) prefs.getLong(positionKey(),0L) else 0L
         shouldPlay = state?.getBoolean("playing") ?: true
         speed = state?.getFloat("speed") ?: prefs.getFloat("defaultSpeed", 1f)
         shuffle = state?.getBoolean("shuffle") ?: false
@@ -128,12 +130,10 @@ class PlayerActivity : Activity() {
         audio = getSystemService(AUDIO_SERVICE) as AudioManager
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        requestedOrientation = when(config.getString("orientation","auto")) { "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE; "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT; else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         makeUi(); applySubtitleStyle(); immersive()
     }
-    private fun button(label: String, action: () -> Unit) = Button(this).apply {
-        text = label; isAllCaps = false; textSize = 12f; minWidth = 0; minimumWidth = 0; setPadding(dp(9), 0, dp(9), 0)
-        setOnClickListener { action(); armHide() }
-    }
+    private fun button(label: String, action: () -> Unit) = glassButton(label) { action(); armHide() }.apply { textSize = 12f; setPadding(dp(5), 0, dp(5), 0) }
     private fun buttonRow(vararg buttons: Button) = LinearLayout(this).apply {
         gravity = Gravity.CENTER; buttons.forEach { addView(it, LinearLayout.LayoutParams(0, dp(48), 1f)) }
     }
@@ -143,13 +143,13 @@ class PlayerActivity : Activity() {
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
         gestureLayer = View(this).apply { contentDescription = "Video gestures: tap controls, swipe brightness, volume or seek"; isClickable = true }
         root.addView(gestureLayer, FrameLayout.LayoutParams(-1, -1)); installGestures()
-        top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setBackgroundColor(0xC0101722.toInt()); setPadding(dp(6), dp(3), dp(8), dp(3)) }
+        top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; background = glass(true, 18); setPadding(dp(6), dp(3), dp(8), dp(3)) }
         top.addView(button("Back") { finish() })
         title = text(names[index], 16, bold = true).apply { maxLines = 2 }
         top.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(button("Audio") { audioMenu() }); top.addView(button("Subs") { subtitlesMenu() })
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        bottom = column().apply { setBackgroundColor(0xD0101722.toInt()); setPadding(dp(10), dp(8), dp(10), dp(6)) }
+        bottom = column().apply { background = glass(true, 18); setPadding(dp(10), dp(8), dp(10), dp(6)) }
         clock = text("0:00 / 0:00", 12, muted).apply { gravity = Gravity.CENTER }
         bottom.addView(clock)
         seek = SeekBar(this).apply { max = 1000; contentDescription = "Playback position" }
@@ -160,16 +160,17 @@ class PlayerActivity : Activity() {
         })
         bottom.addView(seek)
         toggle = button("Play") { player?.let { if (it.isPlaying) it.pause() else { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.play() } }; updateUi() }
-        bottom.addView(buttonRow(button("Prev") { changeVideo(-1) }, button("−10s") { skip(-10000) }, toggle, button("+10s") { skip(10000) }, button("Next") { changeVideo(1) }))
+        bottom.addView(buttonRow(button("Prev") { changeVideo(-1) }, button("−${skipMs/1000}s") { skip(-skipMs) }, toggle, button("+${skipMs/1000}s") { skip(skipMs) }, button("Next") { changeVideo(1) }))
         bottom.addView(buttonRow(button("Speed") { chooseSpeed() }, button("Fit") { cycleZoom() }, button("Rotate") { rotate() }, button("Lock") { lock() }, button("More") { more() }))
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        hint = text("", 19, Color.WHITE, true).apply { background = round(0xD01C2737.toInt()); setPadding(dp(22), dp(14), dp(22), dp(14)); gravity = Gravity.CENTER; visibility = View.GONE }
+        hint = text("", 19, Color.WHITE, true).apply { background = glass(true, 18); setPadding(dp(22), dp(14), dp(22), dp(14)); gravity = Gravity.CENTER; visibility = View.GONE }
         root.addView(hint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         unlock = button("Unlock") { locked = false; unlock.visibility = View.GONE; showControls(true) }.apply { visibility = View.GONE }
         root.addView(unlock, FrameLayout.LayoutParams(-2, dp(48), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8), dp(8), 0) })
         setContentView(root); safeInsets(root)
     }
     private fun immersive() {
+        if (!config.getBoolean("fullscreen",true)) return
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.let { it.hide(WindowInsets.Type.systemBars()); it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
         else { window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION }
     }
@@ -177,18 +178,18 @@ class PlayerActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (!::surface.isInitialized || player != null) return
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(config.getBoolean("decoderFallback",true))
         val p = ExoPlayer.Builder(this, renderers).build()
         player = p; surface.player = p
         p.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
-        p.setHandleAudioBecomingNoisy(true)
+        p.setHandleAudioBecomingNoisy(config.getBoolean("headset",true))
         p.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { updateUi(); if (isPlaying) armHide() else if (!locked && !isInPictureInPictureMode) showControls(true) }
-            override fun onPlaybackStateChanged(playbackState: Int) { if (playbackState == Player.STATE_ENDED) { prefs.edit().remove(positionKey()).apply(); if (pointA >= 0 && pointB > pointA) { player?.seekTo(pointA); player?.play() } else if (!repeat && (shuffle && queue.size > 1 || index < queue.lastIndex)) changeVideo(1) }; updateUi() }
+            override fun onPlaybackStateChanged(playbackState: Int) { if (playbackState == Player.STATE_ENDED) { prefs.edit().remove(positionKey()).apply(); if (pointA >= 0 && pointB > pointA) { player?.seekTo(pointA); player?.play() } else if (!repeat && (shuffle && queue.size > 1 || index < queue.lastIndex)) changeVideo(1) else if (config.getBoolean("backToList",false)) finish() }; updateUi() }
             override fun onPlayerError(error: PlaybackException) { showControls(true); Toast.makeText(this@PlayerActivity, "Unable to play this video: ${error.errorCodeName}", Toast.LENGTH_LONG).show() }
         })
         if (sleepDeadline > 0 && SystemClock.elapsedRealtime() >= sleepDeadline) { sleepDeadline = 0L; shouldPlay = false }
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).setPreferredAudioLanguage(config.getString("audioLanguage","")?.ifBlank { null }).setPreferredTextLanguage(config.getString("subtitleLanguage","")?.ifBlank { null }).build()
         prepare(resumeAt, shouldPlay); handler.post(ticker)
     }
     private fun prepare(position: Long, play: Boolean) {
@@ -225,7 +226,7 @@ class PlayerActivity : Activity() {
     private fun changeVideo(delta: Int) {
         val target = if (shuffle && delta > 0 && queue.size > 1) queue.indices.filter { it != index }.random() else index + delta
         if (target !in queue.indices) { message("No ${if (delta > 0) "next" else "previous"} video"); return }
-        save(); index = target; subtitle = null; pointA = -1L; pointB = -1L; resumeAt = prefs.getLong(positionKey(), 0L); shouldPlay = true
+        save(); index = target; subtitle = null; pointA = -1L; pointB = -1L; resumeAt = if (config.getBoolean("resume",true) && !config.getBoolean("resumeFirst",false)) prefs.getLong(positionKey(),0L) else 0L; shouldPlay = true
         player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build() }
         prepare(resumeAt, true)
     }
@@ -355,7 +356,7 @@ class PlayerActivity : Activity() {
             if (i != index) {
                 save(); index = i; subtitle = null; pointA = -1L; pointB = -1L
                 player?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).build() }
-                prepare(prefs.getLong(positionKey(), 0L), true)
+                prepare(if (config.getBoolean("resume",true) && !config.getBoolean("resumeFirst",false)) prefs.getLong(positionKey(),0L) else 0L, true)
             }
             d.dismiss()
         }.setNegativeButton("Close", null).show()
@@ -418,14 +419,14 @@ class PlayerActivity : Activity() {
         val position = SeekBar(this).apply { max = 40; progress = (subtitleBottom * 100).toInt().coerceIn(0, 40) }
         panel.addView(position)
         val color = Spinner(this).apply {
-            adapter = ArrayAdapter(this@PlayerActivity, android.R.layout.simple_spinner_dropdown_item, listOf("White", "Yellow", "Cyan"))
-            setSelection(when (subtitleColor) { Color.YELLOW -> 1; Color.CYAN -> 2; else -> 0 })
+            adapter = ArrayAdapter(this@PlayerActivity, android.R.layout.simple_spinner_dropdown_item, listOf("White", "Light gray", "Black"))
+            setSelection(when (subtitleColor) { Color.LTGRAY -> 1; Color.BLACK -> 2; else -> 0 })
         }
         panel.addView(color)
         AlertDialog.Builder(this).setTitle("Subtitle appearance").setView(panel).setPositiveButton("Apply") { _, _ ->
             subtitleSize = (sizes.progress + 20) / 1000f
             subtitleBottom = position.progress / 100f
-            subtitleColor = listOf(Color.WHITE, Color.YELLOW, Color.CYAN)[color.selectedItemPosition.coerceIn(0, 2)]
+            subtitleColor = listOf(Color.WHITE, Color.LTGRAY, Color.BLACK)[color.selectedItemPosition.coerceIn(0, 2)]
             prefs.edit().putFloat("subtitleSize", subtitleSize).putFloat("subtitleBottom", subtitleBottom).putInt("subtitleColor", subtitleColor).apply()
             applySubtitleStyle()
         }.setNegativeButton("Cancel", null).show()
@@ -443,22 +444,22 @@ class PlayerActivity : Activity() {
         var lastTap = 0L; var lastTapX = 0f
         var x = 0f; var y = 0f; var direction = 0; var startPosition = 0L; var startVolume = 0; var startBrightness = .5f; var target = 0L; var pinched = false; var zoomFactor = 1f
         val scale = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { if (locked) return false; pinched = true; handler.removeCallbacks(holdSpeed); handler.removeCallbacks(singleTap); stopBoost(); zoomFactor = 1f; return true }
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean { if (locked || !config.getBoolean("pinch",true)) return false; pinched = true; handler.removeCallbacks(holdSpeed); handler.removeCallbacks(singleTap); stopBoost(); zoomFactor = 1f; return true }
             override fun onScale(detector: ScaleGestureDetector): Boolean { zoomFactor *= detector.scaleFactor; if (zoomFactor > 1.15f) setZoom(AspectRatioFrameLayout.RESIZE_MODE_ZOOM) else if (zoomFactor < .85f) setZoom(AspectRatioFrameLayout.RESIZE_MODE_FIT); return true }
         })
         gestureLayer.setOnTouchListener { v, event ->
             val p = player ?: return@setOnTouchListener true
             scale.onTouchEvent(event)
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { x = event.x; y = event.y; direction = 0; pinched = false; seeking = false; startPosition = p.currentPosition; target = startPosition; startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC); startBrightness = window.attributes.screenBrightness.takeIf { it >= 0 } ?: .5f; handler.removeCallbacks(hideControls); if (!locked) handler.postDelayed(holdSpeed, 500L); true }
+                MotionEvent.ACTION_DOWN -> { x = event.x; y = event.y; direction = 0; pinched = false; seeking = false; startPosition = p.currentPosition; target = startPosition; startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC); startBrightness = window.attributes.screenBrightness.takeIf { it >= 0 } ?: .5f; handler.removeCallbacks(hideControls); if (!locked && config.getBoolean("holdSpeed",true)) handler.postDelayed(holdSpeed, 500L); true }
                 MotionEvent.ACTION_MOVE -> {
                     if (locked || pinched || event.pointerCount > 1) return@setOnTouchListener true
                     val dx = event.x - x; val dy = event.y - y
                     if (direction == 0 && maxOf(abs(dx), abs(dy)) > dp(18)) { handler.removeCallbacks(holdSpeed); stopBoost(); direction = if (abs(dx) > abs(dy)) 1 else if (x < v.width / 2f) 2 else 3 }
                     when (direction) {
-                        1 -> if (p.duration > 0) { seeking = true; target = (startPosition + (dx / v.width.coerceAtLeast(1) * 120000).toLong()).coerceIn(0, p.duration); message("Seek  ${duration(target)}") }
-                        2 -> { val b = (startBrightness - dy / v.height.coerceAtLeast(1)).coerceIn(.03f, 1f); window.attributes = window.attributes.apply { screenBrightness = b }; message("Brightness  ${(b * 100).roundToInt()}%") }
-                        3 -> { val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1); val vol = (startVolume - dy / v.height.coerceAtLeast(1) * max).roundToInt().coerceIn(0, max); audio.setStreamVolume(AudioManager.STREAM_MUSIC, vol, 0); message("Volume  ${vol * 100 / max}%") }
+                        1 -> if (config.getBoolean("seek",true) && p.duration > 0) { seeking = true; target = (startPosition + (dx / v.width.coerceAtLeast(1) * 120000).toLong()).coerceIn(0, p.duration); message("Seek  ${duration(target)}") }
+                        2 -> if (config.getBoolean("brightness",true)) { val b = (startBrightness - dy / v.height.coerceAtLeast(1)).coerceIn(.03f, 1f); window.attributes = window.attributes.apply { screenBrightness = b }; message("Brightness  ${(b * 100).roundToInt()}%") }
+                        3 -> if (config.getBoolean("volume",true)) { val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1); val vol = (startVolume - dy / v.height.coerceAtLeast(1) * max).roundToInt().coerceIn(0, max); audio.setStreamVolume(AudioManager.STREAM_MUSIC, vol, if (config.getBoolean("volumePanel",false)) AudioManager.FLAG_SHOW_UI else 0); message("Volume  ${vol * 100 / max}%") }
                     }; true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -468,9 +469,9 @@ class PlayerActivity : Activity() {
                         if (direction == 1 && seeking) p.seekTo(target)
                         else if (direction == 0) {
                             val now = SystemClock.elapsedRealtime()
-                            if (now - lastTap < 330L && abs(event.x - lastTapX) < dp(80)) {
+                            if (config.getBoolean("doubleTap",true) && now - lastTap < 330L && abs(event.x - lastTapX) < dp(80)) {
                                 handler.removeCallbacks(singleTap); lastTap = 0L
-                                when { event.x < v.width / 3f -> skip(-10000); event.x > v.width * 2f / 3f -> skip(10000); else -> if (p.isPlaying) p.pause() else p.play() }
+                                when { event.x < v.width / 3f -> skip(-skipMs); event.x > v.width * 2f / 3f -> skip(skipMs); else -> if (p.isPlaying) p.pause() else p.play() }
                             } else {
                                 lastTap = now; lastTapX = event.x
                                 handler.removeCallbacks(singleTap); handler.postDelayed(singleTap, 330L)
